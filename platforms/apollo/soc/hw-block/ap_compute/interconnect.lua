@@ -11,7 +11,6 @@ local AP_HOST_FMU_CL3_BASE = 0x20000D2300000
 local AP_MHU_POINTER_ACCESS_BASE = 0x0FFFE0000
 local AP_PFDI_MONITOR_MHU_PBX_BASE = 0x40110000
 local AP_HOST_PFDI_MONITOR_MHU_PBX_BASE = 0x400003B380000
-local AP_HIPC_ALIAS_BASE = 0x00100000
 local AP_FMU_MODELED_SIZE = 0x00050000
 local AP_MHU_POINTER_ACCESS_SIZE = 0x00020000
 local AP_PFDI_MONITOR_MHU_SIZE = 0x00030000
@@ -23,26 +22,9 @@ function interconnect.enable_ap_router(ctx, platform)
 
     print("Apollo QVP AP router enabled...")
 
-    local hipc_shared_base, hipc_shared_size =
-        ctx.hardware.si_cl1.interconnect.hipc_shared_window()
-
     -- AP logical view
     platform.ap_router = {
         moduletype = "router";
-        log_level = 0;
-    }
-
-    platform.ap_hipc_alias = {
-        moduletype = "addrtr";
-        mapped_base_addr = AP_HIPC_ALIAS_BASE;
-        target_socket = {
-            address = hipc_shared_base;
-            size = hipc_shared_size;
-            bind = "&ap_router.initiator_socket";
-            relative_addresses = false;
-            priority = 0;
-        };
-        initiator_socket = {bind = "&ap_router.target_socket"};
         log_level = 0;
     }
 

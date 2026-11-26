@@ -108,7 +108,7 @@ SI CL1 keeps CPU, system, power, mailbox, memory, I/O and interconnect modules.
 `system.lua` owns the GIC distributor/redistributors; `vp/si_cl1/reset.lua`
 finalizes the ordered SI execution reset. PPU definitions stay in `power.lua` and
 CL0-controlled PPU definitions stay with CL0. `hardware.lua` is removed;
-constants belong to consumers. The public HIPC window query delegates to
+constants belong to consumers. The SI CL1 HIPC bridge belongs to
 `interconnect.lua`. Four-core topology, IRQ bindings, reset order and
 VP firmware loading are unchanged.
 
@@ -577,7 +577,10 @@ views have no broad one-to-one system bridge: cross-domain traffic uses the
 RSE-programmed AP/SI/SMDEXP ATUs or an explicitly declared static SCMI/HIPC,
 shared-SRAM, or GIC window. Broad passthrough is forbidden.
 
-AP/SI HIPC windows and the SI CL0-to-SI CL1 SCMI window use explicit bridges.
+AP accesses the 512 KiB HIPC SRAM directly at `0x00100000`. SI CL1 sees
+the same SRAM through `si_cl1_hipc_bridge` at `0xe0130000`. In the AP
+address space, `0xe0130000` belongs to DRAM. SI CL0 reaches the SI CL1
+SCMI window through a separate bridge.
 Local targets, CPU initiators, GPEX, and loaders bind to their domain router,
 so overlapping numeric local addresses no longer depend on platform-wide
 target-priority mutation.

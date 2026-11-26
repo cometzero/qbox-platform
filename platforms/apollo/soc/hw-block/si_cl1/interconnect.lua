@@ -35,10 +35,6 @@ function module.create(ctx, _runtime)
         }
     end
 
-    function block.hipc_shared_window()
-        return SI_CL1_HIPC_SHARED_BASE, SI_CL1_HIPC_SHARED_SIZE
-    end
-
     return block
 end
 
