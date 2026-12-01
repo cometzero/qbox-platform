@@ -8,37 +8,13 @@ add_test(
 set_tests_properties(apollo-vmcu-config PROPERTIES
     TIMEOUT 5 LABELS "qbox-platform-vmcu-config")
 
-if(NOT TARGET keystone)
-    find_package(Git REQUIRED)
-    file(GLOB KEYSTONE_PATCH_FILES
-        "${QBOX_CORE_SOURCE_DIR}/patch/keystone/*.patch")
-    cpmfindpackage(
-        NAME keystone
-        GIT_REPOSITORY https://github.com/keystone-engine/keystone.git
-        GIT_TAG 0.9.2
-        GIT_SHALLOW TRUE
-        PATCH_COMMAND
-            ${GIT_EXECUTABLE}
-            -c "user.name=qqvp_ci"
-            -c "user.email=qqvp_ci@qualcomm.com"
-            am "${KEYSTONE_PATCH_FILES}"
-        UPDATE_DISCONNECTED 1
-        OPTIONS "BUILD_LIBS_ONLY")
-endif()
+include("${QBOX_CORE_SOURCE_DIR}/cmake/qbox-test-firmware.cmake")
 
 add_executable(
     apollo-fourcpu-timer-wake-test
     apollo-fourcpu-timer-wake-test.cc)
-set_target_properties(
-    apollo-fourcpu-timer-wake-test
-    PROPERTIES CXX_STANDARD 14 CXX_STANDARD_REQUIRED ON)
 
 if(TARGET apollo-fourcpu-timer-wake-test)
-    target_include_directories(
-        apollo-fourcpu-timer-wake-test
-        PRIVATE
-            ${QBOX_CORE_SOURCE_DIR}/tests/qbox/include
-            ${keystone_SOURCE_DIR}/include)
     target_link_libraries(
         apollo-fourcpu-timer-wake-test
         PRIVATE
@@ -50,8 +26,7 @@ if(TARGET apollo-fourcpu-timer-wake-test)
             router
             reset_gpio
             gs_memory
-            ${TARGET_LIBS}
-            keystone)
+            ${TARGET_LIBS})
 
     foreach(phase IN ITEMS local-ppi mmio-broadcast)
         add_test(
@@ -99,14 +74,9 @@ if(TARGET apollo-fourcpu-timer-wake-test)
 endif()
 
 add_executable(apollo-gic-ae-containment-test apollo-gic-ae-containment-test.cc)
-set_target_properties(apollo-gic-ae-containment-test PROPERTIES
-    CXX_STANDARD 14 CXX_STANDARD_REQUIRED ON)
-target_include_directories(apollo-gic-ae-containment-test PRIVATE
-    ${QBOX_CORE_SOURCE_DIR}/tests/qbox/include
-    ${keystone_SOURCE_DIR}/include)
 target_link_libraries(apollo-gic-ae-containment-test PRIVATE
     cpu_arm_cortexA720AE arm_gicv3 gicx00_multiview
-    global_peripheral_initiator router gs_memory ${TARGET_LIBS} keystone)
+    global_peripheral_initiator router gs_memory ${TARGET_LIBS})
 add_test(NAME apollo-gic-ae-containment
     COMMAND $<TARGET_FILE:apollo-gic-ae-containment-test>
         -p test-bench.inst.managed_start_in_reset_release=true
@@ -130,14 +100,9 @@ set_tests_properties(apollo-gic-ae-containment PROPERTIES
     TIMEOUT 30 LABELS "qbox-platform-gic-ae")
 
 add_executable(apollo-gic-ae-view-isolation-test apollo-gic-ae-view-isolation-test.cc)
-set_target_properties(apollo-gic-ae-view-isolation-test PROPERTIES
-    CXX_STANDARD 14 CXX_STANDARD_REQUIRED ON)
-target_include_directories(apollo-gic-ae-view-isolation-test PRIVATE
-    ${QBOX_CORE_SOURCE_DIR}/tests/qbox/include
-    ${keystone_SOURCE_DIR}/include)
 target_link_libraries(apollo-gic-ae-view-isolation-test PRIVATE
     cpu_arm_cortexA720AE arm_gicv3 gicx00_multiview
-    global_peripheral_initiator router gs_memory ${TARGET_LIBS} keystone)
+    global_peripheral_initiator router gs_memory ${TARGET_LIBS})
 add_test(NAME apollo-gic-ae-view-isolation
     COMMAND $<TARGET_FILE:apollo-gic-ae-view-isolation-test>
         -p test-bench.inst.managed_start_in_reset_release=true
@@ -162,14 +127,9 @@ set_tests_properties(apollo-gic-ae-view-isolation PROPERTIES
     TIMEOUT 30 LABELS "qbox-platform-gic-ae")
 
 add_executable(apollo-si-gic-ae-test apollo-si-gic-ae-test.cc)
-set_target_properties(apollo-si-gic-ae-test PROPERTIES
-    CXX_STANDARD 14 CXX_STANDARD_REQUIRED ON)
-target_include_directories(apollo-si-gic-ae-test PRIVATE
-    ${QBOX_CORE_SOURCE_DIR}/tests/qbox/include
-    ${keystone_SOURCE_DIR}/include)
 target_link_libraries(apollo-si-gic-ae-test PRIVATE
     cpu_arm_cortexA720AE arm_gicv3 gicx00_multiview
-    global_peripheral_initiator router gs_memory ${TARGET_LIBS} keystone)
+    global_peripheral_initiator router gs_memory ${TARGET_LIBS})
 add_test(NAME apollo-si-gic-ae
     COMMAND $<TARGET_FILE:apollo-si-gic-ae-test>
         -p test-bench.inst.managed_start_in_reset_release=true
@@ -208,3 +168,13 @@ add_test(NAME apollo-si-gic-ae
         -p log_level=0)
 set_tests_properties(apollo-si-gic-ae PROPERTIES
     TIMEOUT 30 LABELS "qbox-platform-gic-ae")
+
+foreach(target IN ITEMS
+        apollo-fourcpu-timer-wake-test
+        apollo-gic-ae-containment-test
+        apollo-gic-ae-view-isolation-test
+        apollo-si-gic-ae-test)
+    target_include_directories(${target} PRIVATE "${QBOX_CORE_SOURCE_DIR}/tests/qbox/include")
+    qbox_build_firmware_bin(${target} aarch64 "${CMAKE_CURRENT_SOURCE_DIR}")
+    qbox_attach_firmware(${target} ${target})
+endforeach()

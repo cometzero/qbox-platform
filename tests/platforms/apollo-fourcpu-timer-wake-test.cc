@@ -92,201 +92,6 @@ class ApolloFourCpuTimerWakeTest : public CpuTestBenchBase
         wake_timeout,
     };
 
-    static constexpr const char* FIRMWARE = R"(
-        _start:
-            msr daifset, #0xf
-            mrs x0, mpidr_el1
-            ubfx x20, x0, #8, #8
-            cmp x20, #3
-            b.hi unexpected_early
-
-            ldr x21, =0x%08)" PRIx64 R"(
-            lsl x1, x20, #6
-            add x21, x21, x1
-            str x0, [x21, #%u]
-            mov x0, #%u
-            str x0, [x21, #%u]
-
-            ldr x11, =0x%08)" PRIx64 R"(
-            ldr x14, =0x%08)" PRIx64 R"(
-            ldr x0, =0x%08)" PRIx64 R"(
-            mul x0, x20, x0
-            add x14, x14, x0
-            add x12, x14, #0x10000
-            ldr x13, =0x%08)" PRIx64 R"(
-
-            ldr w0, [x14, #0x14]
-            bic w0, w0, #2
-            str w0, [x14, #0x14]
-        wait_children_awake_el3:
-            ldr w0, [x14, #0x14]
-            tst w0, #4
-            b.ne wait_children_awake_el3
-
-            ldr x0, =0x40000000
-            str w0, [x12, #0x80]
-            str w0, [x12, #0x100]
-
-            cbnz x20, distributor_done_el3
-            mov x0, #0x32
-            str w0, [x11]
-            ldr x0, =0x00020000
-            str w0, [x11, #0x88]
-            str w0, [x11, #0x108]
-        distributor_done_el3:
-            mov x0, #1
-            msr icc_sre_el3, x0
-            isb
-
-            ldr x0, =el1_entry
-            msr elr_el3, x0
-            ldr x0, =0x3c5
-            msr spsr_el3, x0
-            ldr x0, =0x501
-            msr scr_el3, x0
-            isb
-            eret
-
-        el1_entry:
-            msr spsel, #1
-            adr x0, vectors
-            msr vbar_el1, x0
-            isb
-
-            mov x0, #1
-            msr icc_sre_el1, x0
-            isb
-            mov x0, #0xff
-            msr icc_pmr_el1, x0
-            mov x0, #1
-            msr icc_igrpen1_el1, x0
-            isb
-
-            mov x0, #%u
-            str x0, [x21, #%u]
-
-            ldr x15, =0x20000
-            lsl x0, x20, #3
-            add x0, x15, x0
-            mov x1, #1
-            str x1, [x0]
-            dmb sy
-            cbnz x20, wait_release
-        wait_all_ready:
-            ldr x0, [x15, #0]
-            ldr x1, [x15, #8]
-            ldr x2, [x15, #16]
-            ldr x3, [x15, #24]
-            and x0, x0, x1
-            and x0, x0, x2
-            and x0, x0, x3
-            cbz x0, wait_all_ready
-            mov x0, #1
-            str x0, [x15, #0x100]
-            dmb sy
-            b released
-        wait_release:
-            ldr x0, [x15, #0x100]
-            cbz x0, wait_release
-        released:
-
-            ldr x22, =%u
-            cbnz x22, mmio_phase
-            mrs x0, cntpct_el0
-            ldr x1, =%llu
-            add x1, x0, x1
-            msr cntp_cval_el0, x1
-            mov x2, #1
-            msr cntp_ctl_el0, x2
-            isb
-            mrs x0, cntpct_el0
-            str x0, [x21, #%u]
-            mrs x0, cntp_cval_el0
-            str x0, [x21, #%u]
-            mrs x0, cntp_ctl_el0
-            str x0, [x21, #%u]
-            mov x0, #%u
-            str x0, [x21, #%u]
-        mmio_phase:
-            mov x0, #%u
-            str x0, [x21, #%u]
-            msr daifclr, #2
-            isb
-        idle:
-            wfi
-            mov x0, #%u
-            str x0, [x21, #%u]
-            mov x0, #1
-            str x0, [x21, #0x38]
-            b idle
-
-        .balign 2048
-        vectors:
-            b unexpected
-        .balign 128
-            b unexpected
-        .balign 128
-            b unexpected
-        .balign 128
-            b unexpected
-        .balign 128
-            b unexpected
-        .balign 128
-            b irq_handler
-        .balign 128
-            b unexpected
-        .balign 128
-            b unexpected
-        .balign 128
-            b unexpected
-        .balign 128
-            b unexpected
-        .balign 128
-            b unexpected
-        .balign 128
-            b unexpected
-        .balign 128
-            b unexpected
-        .balign 128
-            b unexpected
-        .balign 128
-            b unexpected
-        .balign 128
-            b unexpected
-
-        irq_handler:
-            mrs x0, icc_iar1_el1
-            str x0, [x21, #%u]
-            mov x1, #%u
-            str x1, [x21, #%u]
-            cbnz x22, expect_spi
-            cmp x0, #%u
-            b.ne unexpected
-            msr cntp_ctl_el0, xzr
-            b complete_irq
-        expect_spi:
-            cmp x0, #%u
-            b.ne unexpected
-            str wzr, [x13, #0x2c]
-        complete_irq:
-            msr icc_eoir1_el1, x0
-            mov x1, #%u
-            str x1, [x21, #%u]
-            mov x1, #1
-            str x1, [x21, #%u]
-            eret
-
-        unexpected:
-            mov x0, #%u
-            str x0, [x21, #%u]
-        unexpected_loop:
-            wfi
-            b unexpected_loop
-
-        unexpected_early:
-            wfi
-            b unexpected_early
-    )";
 
     cci::cci_param<std::string> p_phase;
     cci::cci_param<unsigned> p_target_cpu;
@@ -611,25 +416,10 @@ public:
         m_router.add_target(m_timer.socket, TIMER_BASE, TIMER_SIZE);
         m_timer.irq[0].bind(m_gic.spi_in[TIMER_SPI]);
 
-        char firmware[32768];
-        const int length = std::snprintf(
-            firmware, sizeof(firmware), FIRMWARE,
-            CpuTesterMmio::MMIO_ADDR,
-            RECORD_MPIDR, STAGE_BOOT, RECORD_STAGE,
-            GICD_BASE, GICR_BASE, GICR_STRIDE, TIMER_FRAME0,
-            STAGE_GIC_READY, RECORD_STAGE,
-            is_mmio_phase() ? 1U : 0U,
-            static_cast<unsigned long long>(TIMER_TICKS),
-            RECORD_COUNT, RECORD_CVAL, RECORD_CTL,
-            STAGE_TIMER_PROGRAMMED, RECORD_STAGE,
-            STAGE_WFI_ENTRY, RECORD_STAGE,
-            STAGE_RESUME, RECORD_STAGE,
-            RECORD_IAR, STAGE_ISR, RECORD_STAGE,
-            PHYS_TIMER_INTID, TIMER_INTID,
-            STAGE_EOI, RECORD_STAGE, RECORD_EOI,
-            STAGE_UNEXPECTED, RECORD_STAGE);
-        TEST_ASSERT(length > 0 && static_cast<size_t>(length) < sizeof(firmware));
-        set_firmware(firmware);
+        load_firmware_binary<uint64_t>(FIRMWARE_BIN_PATH, 0, {
+            CpuTesterMmio::MMIO_ADDR, GICD_BASE, GICR_BASE, GICR_STRIDE,
+            TIMER_FRAME0, is_mmio_phase(), TIMER_TICKS,
+        });
 
         SC_THREAD(observe);
         for (auto& cpu : m_cpus) {
@@ -674,7 +464,6 @@ public:
     }
 };
 
-constexpr const char* ApolloFourCpuTimerWakeTest::FIRMWARE;
 
 int sc_main(int argc, char* argv[])
 {
