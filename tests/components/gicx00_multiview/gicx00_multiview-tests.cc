@@ -67,6 +67,7 @@ public:
     uint64_t read_value = 0;
     bool export_hint = false;
     unsigned int secure_accesses = 0;
+    uint16_t last_requester_id = 0;
 
     explicit FunctionalGicBackend(sc_core::sc_module_name name)
         : sc_core::sc_module(name)
@@ -97,8 +98,9 @@ private:
         ++accesses;
         last_address = trans.get_address();
         last_command = trans.get_command();
-        const auto* attrs = trans.get_extension<QemuMemTxAttrsTlmExtension>();
-        if (attrs && attrs->get_attrs().secure) ++secure_accesses;
+        if (qemu_memtx_attrs_from_tlm(trans).secure) ++secure_accesses;
+        const auto* requester = trans.get_extension<gs::QemuMemTxRequesterIdTlmExtension>();
+        last_requester_id = requester ? requester->value : 0;
         if (export_hint) {
             trans.set_extension(new QemuMrHintTlmExtension());
             trans.set_dmi_allowed(true);
@@ -1283,16 +1285,33 @@ TEST(Gicx00MultiviewTest, BackendHintsCannotBypassContainmentAndRmwRetainsSecuri
         }
     }
     trans.set_mm(nullptr);
+    attrs.secure = false;
+    attrs_ext.set_attrs(attrs);
+    gs::QemuMemTxSecureTlmExtension secure_ext;
+    secure_ext.value = true;
+    gs::QemuMemTxRequesterIdTlmExtension requester;
+    requester.value = 37;
+    trans.set_extension(&secure_ext);
+    trans.set_extension(&requester);
     trans.set_address(0xe204);
     trans.set_command(tlm::TLM_WRITE_COMMAND);
     value = 1;
+    const unsigned int before = backend.accesses;
     dut.b_transport_dist(trans, delay);
     EXPECT_TRUE(trans.is_response_ok());
-    EXPECT_GT(backend.accesses, 4u);
+    EXPECT_GT(backend.accesses, before);
     EXPECT_EQ(backend.secure_accesses, backend.accesses);
+    EXPECT_EQ(backend.last_requester_id, requester.value);
     EXPECT_EQ(trans.get_extension<QemuMemTxAttrsTlmExtension>(), &attrs_ext);
     EXPECT_EQ(trans.get_extension<QemuMrHintTlmExtension>(), nullptr);
     trans.clear_extension(&attrs_ext);
+    trans.clear_extension(&requester);
+    secure_ext.value = false;
+    trans.set_address(GICR_VIEWR);
+    value = 2;
+    dut.b_transport_redist(0, trans, delay);
+    EXPECT_EQ(read_redist32(dut, 0, GICR_VIEWR), 0u);
+    trans.clear_extension(&secure_ext);
 }
 
 TEST(Gicx00MultiviewTest, SpiErrorContainsBackendUntilSoftwareReprograms)

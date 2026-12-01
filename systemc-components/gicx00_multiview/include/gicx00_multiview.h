@@ -21,7 +21,8 @@
 #include <tlm>
 #include <tlm-extensions/request-context.h>
 #include <tlm-extensions/qemu-cpu-hint.h>
-#include <tlm-extensions/qemu-memtx-attrs.h>
+#include <tlm-extensions/qemu-memtx-aggregate.h>
+#include <tlm-extensions/qemu-memtx-attr-extensions.h>
 #include <tlm-extensions/qemu-mr-hint.h>
 #include <tlm_sockets_buswidth.h>
 #include <tlm_utils/simple_initiator_socket.h>
@@ -760,10 +761,13 @@ class gicx00_multiview : public sc_core::sc_module
 
     static bool secure_access(tlm::tlm_generic_payload& trans)
     {
-        RequestContextTlmExtension* extension = nullptr;
-        trans.get_extension(extension);
-        return !extension || !extension->get_context().secure_valid ||
-               extension->get_context().secure;
+        const auto* context = trans.get_extension<RequestContextTlmExtension>();
+        if (context && context->get_context().secure_valid)
+            return context->get_context().secure;
+        if (const auto* secure = trans.get_extension<gs::QemuMemTxSecureTlmExtension>())
+            return secure->value;
+        const auto* attrs = trans.get_extension<QemuMemTxAttrsTlmExtension>();
+        return !attrs || attrs->get_attrs().secure;
     }
 
     uint32_t spi_contained(unsigned int word) const
@@ -788,6 +792,7 @@ class gicx00_multiview : public sc_core::sc_module
         RequestContextTlmExtension* extension = nullptr;
         original.get_extension(extension);
         if (extension) trans.set_extension(extension);
+        QemuMemTxAttrExtensions fields(trans, qemu_memtx_attrs_from_tlm(original));
         auto* attrs = original.get_extension<QemuMemTxAttrsTlmExtension>();
         auto* cpu = original.get_extension<QemuCpuHintTlmExtension>();
         if (attrs) trans.set_extension(attrs);
