@@ -794,7 +794,7 @@ override when a bounded `multithread-quantum` comparison is required.
 
 RSE Cortex-M55 uses native QEMU secure/non-secure SysTick banks at the SCS
 window, including its non-secure alias. Apollo sets
-`cpu.nvic.systick_cpuclk_hz` to 100MHz. The opt-in Yocto setting
+`cpu_0.nvic.systick_cpuclk_hz` to 100MHz. The opt-in Yocto setting
 `APOLLO_TFM_TIMER_TEST = "ON"` enables SysTick and TIMER0-3 self-tests in
 BL1_1, BL1_2, BL2, and the secure runtime, then disables them before handoff.
 Each stage emits five `APOLLO_TIMER_TEST` results; normal builds default OFF.

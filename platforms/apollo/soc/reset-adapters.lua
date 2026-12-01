@@ -19,7 +19,7 @@ function adapters.configure_rse(ctx, platform)
         "duplicate object: platform.rse_nvic_cold_reset")
     cpu_pass.rse_nvic_cold_reset = {
         moduletype = "qemu_device_cold_reset";
-        args = {"&cpu_0.cpu.nvic"};
+        args = {"&cpu_0.nvic"};
     }
 end
 

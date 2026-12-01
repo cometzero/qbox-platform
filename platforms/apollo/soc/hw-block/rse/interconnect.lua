@@ -144,7 +144,7 @@ function module.create(ctx, runtime)
         }
     for irq = 0,(RSE_NVIC_NUM_IRQ-1) do
         platform.plugin_pass["initiator_signal_socket_" .. irq] = {
-            bind = "&cpu_0.cpu.nvic.irq_in_" .. irq;
+            bind = "&cpu_0.nvic.irq_in_" .. irq;
         }
     end
     end

@@ -160,7 +160,7 @@ function module.create(ctx, runtime)
         platform.rse_timer_0 = {
             moduletype = "qemu_sse_timer";
             args = {ctx.instances.rse_local, "&rse_lsc_counter"};
-            irq = {bind = "&cpu_0.cpu.nvic.irq_in_" .. RSE_TIMER0_IRQ};
+            irq = {bind = "&cpu_0.nvic.irq_in_" .. RSE_TIMER0_IRQ};
         }
 
         assert(
@@ -169,7 +169,7 @@ function module.create(ctx, runtime)
         platform.rse_timer_1 = {
             moduletype = "qemu_sse_timer";
             args = {ctx.instances.rse_local, "&rse_lsc_counter"};
-            irq = {bind = "&cpu_0.cpu.nvic.irq_in_" .. RSE_TIMER1_IRQ};
+            irq = {bind = "&cpu_0.nvic.irq_in_" .. RSE_TIMER1_IRQ};
         }
 
         assert(
@@ -178,7 +178,7 @@ function module.create(ctx, runtime)
         platform.rse_timer_2 = {
             moduletype = "qemu_sse_timer";
             args = {ctx.instances.rse_local, "&rse_lsc_counter"};
-            irq = {bind = "&cpu_0.cpu.nvic.irq_in_" .. RSE_TIMER2_IRQ};
+            irq = {bind = "&cpu_0.nvic.irq_in_" .. RSE_TIMER2_IRQ};
         }
 
         assert(
@@ -187,7 +187,7 @@ function module.create(ctx, runtime)
         platform.rse_timer_3 = {
             moduletype = "qemu_sse_timer";
             args = {ctx.instances.rse_local, "&rse_lsc_counter"};
-            irq = {bind = "&cpu_0.cpu.nvic.irq_in_" .. RSE_TIMER3_IRQ};
+            irq = {bind = "&cpu_0.nvic.irq_in_" .. RSE_TIMER3_IRQ};
         }
 
     end

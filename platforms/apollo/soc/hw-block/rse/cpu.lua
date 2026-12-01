@@ -58,14 +58,14 @@ function module.create(ctx)
                 request_domain_id = ctx.request_context.domain.rse;
                 requester_id = 0;
                 start_powered_off = false;
-                nvic = {
-                    systick_cpuclk_hz = 100000000;
-                    mem = {
-                        address = RSE_NVIC_BASE;
-                        size = RSE_NVIC_SIZE;
-                    };
-                    num_irq = RSE_NVIC_NUM_IRQ;
+            };
+            nvic = {
+                systick_cpuclk_hz = 100000000;
+                mem = {
+                    address = RSE_NVIC_BASE;
+                    size = RSE_NVIC_SIZE;
                 };
+                num_irq = RSE_NVIC_NUM_IRQ;
             };
         }
     end
