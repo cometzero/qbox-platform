@@ -11,12 +11,15 @@
 #include <iomanip>
 #include <iostream>
 #include <limits>
+#include <optional>
 #include <string>
 
 #include <cci_configuration>
 #include <module_factory_registery.h>
 #include <systemc>
 #include <tlm>
+#include <tlm-extensions/qemu-memtx-attrs.h>
+#include <tlm-extensions/request-context.h>
 #include <tlm_sockets_buswidth.h>
 #include <tlm_utils/simple_initiator_socket.h>
 #include <tlm_utils/simple_target_socket.h>
@@ -70,7 +73,51 @@ class rse_atu : public sc_core::sc_module
         uint64_t offset_pages = 0;
         uint64_t offset = 0;
         uint64_t physical = 0;
+        std::optional<gs::QemuSecuritySpace> space;
         translation_fault fault = translation_fault::none;
+    };
+
+    struct translated_request {
+        tlm::tlm_generic_payload& trans;
+        const uint64_t logical;
+        RequestContextTlmExtension context;
+        gs::QemuMemTxSecureTlmExtension secure;
+        gs::QemuMemTxSpaceTlmExtension space;
+        gs::QemuMemTxUnspecifiedTlmExtension unspecified;
+        RequestContextTlmExtension* old_context = nullptr;
+        gs::QemuMemTxSecureTlmExtension* old_secure = nullptr;
+        gs::QemuMemTxSpaceTlmExtension* old_space = nullptr;
+        gs::QemuMemTxUnspecifiedTlmExtension* old_unspecified = nullptr;
+        const bool has_space;
+
+        translated_request(tlm::tlm_generic_payload& txn, const translation_info& info)
+            : trans(txn), logical(txn.get_address()), has_space(info.space.has_value())
+        {
+            trans.set_address(info.physical);
+            if (!has_space) return;
+            old_context = trans.set_extension(&context);
+            old_secure = trans.set_extension(&secure);
+            old_space = trans.set_extension(&space);
+            old_unspecified = trans.set_extension(&unspecified);
+            if (old_context) context.set_context(old_context->get_context());
+            space.value = *info.space;
+            secure.value = space.value == gs::QemuSecuritySpace::Secure ||
+                           space.value == gs::QemuSecuritySpace::Root;
+            // A two-state permission check cannot authorize a Root or Realm access.
+            context.get_context().secure_valid = space.value == gs::QemuSecuritySpace::Secure ||
+                                                 space.value == gs::QemuSecuritySpace::NonSecure;
+            context.get_context().secure = space.value == gs::QemuSecuritySpace::Secure;
+        }
+
+        ~translated_request()
+        {
+            trans.set_address(logical);
+            if (!has_space) return;
+            trans.set_extension(old_unspecified);
+            trans.set_extension(old_space);
+            trans.set_extension(old_secure);
+            trans.set_extension(old_context);
+        }
     };
 
     using initiator_socket_type = tlm_utils::simple_initiator_socket_b<
@@ -179,15 +226,16 @@ class rse_atu : public sc_core::sc_module
         return "unknown";
     }
 
-    static bool roba_field_to_bit(uint32_t field, bool& bit)
+    static bool roba_field_to_bit(uint32_t field, int& bit)
     {
         switch (field & 0x3u) {
         case ATU_ROBA_PASSTHROUGH:
+            return true;
         case ATU_ROBA_SET_0:
-            bit = false;
+            bit = 0;
             return true;
         case ATU_ROBA_SET_1:
-            bit = true;
+            bit = 1;
             return true;
         case ATU_ROBA_RESERVED:
         default:
@@ -195,25 +243,39 @@ class rse_atu : public sc_core::sc_module
         }
     }
 
-    bool region_security_allowed(uint32_t region) const
+    bool region_security_allowed(const tlm::tlm_generic_payload& trans,
+                                 translation_info& info) const
     {
-        const uint32_t roba = region_roba(region);
-        bool nse = false;
-        bool prot1 = false;
+        const uint32_t roba = region_roba(info.region);
+        const uint32_t permitted = p_permitted_security_domains.get_value();
+        int nse = 0;
+        int prot1 = -1;
+        const auto* unspecified = trans.get_extension<gs::QemuMemTxUnspecifiedTlmExtension>();
+        const auto* space = trans.get_extension<gs::QemuMemTxSpaceTlmExtension>();
+        const auto* secure = trans.get_extension<gs::QemuMemTxSecureTlmExtension>();
+        const auto* context = trans.get_extension<RequestContextTlmExtension>();
+        const bool specified = !unspecified || !unspecified->value;
+        if (specified && space) {
+            const auto pas = static_cast<unsigned>(space->value);
+            if (pas > 3) return false;
+            nse = pas >> 1;
+            prot1 = pas & 1;
+        } else if (specified && secure) {
+            prot1 = !secure->value;
+        } else if (specified && context && context->get_context().secure_valid) {
+            prot1 = !context->get_context().secure;
+        }
 
         if (!roba_field_to_bit(roba >> ATUROBA_AXNSE_OFF, nse) ||
             !roba_field_to_bit(roba >> ATUROBA_AXPROT1_OFF, prot1)) {
             return false;
         }
 
-        /*
-         * AMBA AXI security attribute: AxNSE/AxPROT[1] selects
-         * secure, non-secure, root, or realm output PAS.
-         */
-        const uint32_t domain = (static_cast<uint32_t>(nse) << 1) |
-                                static_cast<uint32_t>(prot1);
-        return (p_permitted_security_domains.get_value() &
-                (1u << domain)) != 0;
+        // Untagged traffic may pass through with its security state still unknown.
+        if (prot1 < 0) return nse == 0 && (permitted & 3u) == 3u;
+        const unsigned domain = (nse << 1) | prot1;
+        info.space = static_cast<gs::QemuSecuritySpace>(domain);
+        return (permitted & (1u << domain)) != 0;
     }
 
     void reset_registers()
@@ -363,9 +425,11 @@ class rse_atu : public sc_core::sc_module
         store32(ATUMA, static_cast<uint32_t>(logical));
     }
 
-    bool translate_range(uint64_t logical, unsigned int len, translation_info& info,
+    bool translate_range(const tlm::tlm_generic_payload& trans, translation_info& info,
                          bool latch_fault)
     {
+        const uint64_t logical = trans.get_address();
+        const unsigned int len = trans.get_data_length();
         const uint8_t ps = page_shift();
         const uint32_t enabled = load32(ATUC);
         const uint64_t access_len = len == 0 ? 1 : len;
@@ -417,7 +481,7 @@ class rse_atu : public sc_core::sc_module
                 }
                 return false;
             }
-            if (!region_security_allowed(region)) {
+            if (!region_security_allowed(trans, info)) {
                 info.fault = translation_fault::permission;
                 if (latch_fault) {
                     latch_translation_fault(logical);
@@ -435,17 +499,6 @@ class rse_atu : public sc_core::sc_module
         return false;
     }
 
-    bool translate_address(uint64_t logical, unsigned int len, uint64_t& physical)
-    {
-        translation_info info;
-        if (!translate_range(logical, len, info, true)) {
-            return false;
-        }
-
-        physical = info.physical;
-        return true;
-    }
-
     bool forward_translation(tlm::tlm_generic_payload& trans, sc_core::sc_time& delay,
                              bool debug)
     {
@@ -459,19 +512,20 @@ class rse_atu : public sc_core::sc_module
         translation_info info;
 
         if (trans.get_data_ptr() == nullptr || len == 0 ||
-            !translate_range(logical, len, info, true)) {
+            !translate_range(trans, info, true)) {
             trans.set_response_status(tlm::TLM_ADDRESS_ERROR_RESPONSE);
             trace_translation(trans, logical, info, len, false, debug);
             return false;
         }
 
-        trans.set_address(info.physical);
-        if (debug) {
-            initiator_socket->transport_dbg(trans);
-        } else {
-            initiator_socket->b_transport(trans, delay);
+        {
+            translated_request outgoing(trans, info);
+            if (debug) {
+                initiator_socket->transport_dbg(trans);
+            } else {
+                initiator_socket->b_transport(trans, delay);
+            }
         }
-        trans.set_address(logical);
         trace_translation(trans, logical, info, len, trans.is_response_ok(), debug);
         return trans.is_response_ok();
     }
@@ -758,15 +812,23 @@ public:
             return false;
         }
 
-        if (!translate_range(logical, len, info, false)) {
+        if (!translate_range(trans, info, false)) {
             trace_dmi(trans, logical, info, len, false, false,
                       fault_name(info.fault));
             return false;
         }
 
-        trans.set_address(info.physical);
-        const bool granted = initiator_socket->get_direct_mem_ptr(trans, dmi_data);
-        trans.set_address(logical);
+        const auto roba = region_roba(info.region);
+        if ((p_permitted_security_domains.get_value() & 0xf) != 0xf &&
+            (((roba >> ATUROBA_AXNSE_OFF) & 3) == ATU_ROBA_PASSTHROUGH ||
+             ((roba >> ATUROBA_AXPROT1_OFF) & 3) == ATU_ROBA_PASSTHROUGH)) {
+            return false; // A cached pointer carries no per-access security attributes.
+        }
+        bool granted;
+        {
+            translated_request outgoing(trans, info);
+            granted = initiator_socket->get_direct_mem_ptr(trans, dmi_data);
+        }
         if (!granted) {
             trace_dmi(trans, logical, info, len, true, false, "target_denied");
             return false;

@@ -51,6 +51,16 @@ class TestMemory : public sc_core::sc_module
 
 public:
     tlm_utils::simple_target_socket<TestMemory, DEFAULT_TLM_BUSWIDTH> target_socket;
+    std::optional<gs::QemuSecuritySpace> seen_space;
+    RequestContext seen_context;
+
+    void observe(const tlm::tlm_generic_payload& trans)
+    {
+        const auto* space = trans.get_extension<gs::QemuMemTxSpaceTlmExtension>();
+        seen_space = space ? std::optional(space->value) : std::nullopt;
+        const auto* context = trans.get_extension<RequestContextTlmExtension>();
+        seen_context = context ? context->get_context() : RequestContext{};
+    }
 
     explicit TestMemory(sc_core::sc_module_name name,
                         uint64_t base = HOST_PHYSICAL_BASE,
@@ -88,6 +98,7 @@ public:
 
     bool access(tlm::tlm_generic_payload& trans)
     {
+        observe(trans);
         const uint64_t address = trans.get_address();
         const unsigned int len = trans.get_data_length();
         uint8_t* data = trans.get_data_ptr();
@@ -114,6 +125,7 @@ public:
 
     bool get_direct_mem_ptr(tlm::tlm_generic_payload& trans, tlm::tlm_dmi& dmi_data)
     {
+        observe(trans);
         const uint64_t address = trans.get_address();
         if (address < m_base || address - m_base >= m_mem.size()) {
             trans.set_response_status(tlm::TLM_ADDRESS_ERROR_RESPONSE);
@@ -586,6 +598,81 @@ TEST(RseAtuTest, RejectsDisallowedOutputSecurityDomain)
               tlm::TLM_ADDRESS_ERROR_RESPONSE);
     EXPECT_EQ(read32(dut, ATUIS) & 0x1u, 0x1u);
     EXPECT_EQ(read32(dut, ATUMA), static_cast<uint32_t>(HOST_LOGICAL_BASE));
+}
+
+TEST(RseAtuTest, AppliesOutputSecurityOnEachPathAndRestoresIncomingContext)
+{
+    rse_atu dut("pas_atu");
+    TestMemory memory("pas_target");
+    dut.initiator_socket.bind(memory.target_socket);
+    dut.p_enable_dmi = true;
+    program_region0(dut, HOST_LOGICAL_BASE, HOST_PHYSICAL_BASE, TEST_REGION_SIZE);
+
+    RequestContextTlmExtension incoming(make_request_context(42, 2, 16, 0));
+    incoming.get_context().secure = false;
+    incoming.get_context().secure_valid = true;
+    uint32_t data = 0;
+    tlm::tlm_generic_payload txn;
+    txn.set_read();
+    txn.set_address(HOST_LOGICAL_BASE);
+    txn.set_data_ptr(reinterpret_cast<unsigned char*>(&data));
+    txn.set_data_length(sizeof(data));
+    txn.set_extension(&incoming);
+    sc_core::sc_time delay = sc_core::SC_ZERO_TIME;
+    tlm::tlm_dmi dmi;
+
+    for (unsigned domain = 0; domain < 4; ++domain) {
+        write32(dut, ATUROBA0, ((2u | (domain >> 1)) << 14) |
+                               ((2u | (domain & 1)) << ATUROBA_AXPROT1_OFF));
+        for (unsigned path = 0; path < 3; ++path) {
+            memory.seen_space.reset();
+            if (path == 0) dut.translation_b_transport(txn, delay);
+            else if (path == 1) EXPECT_EQ(dut.translation_transport_dbg(txn), sizeof(data));
+            else EXPECT_TRUE(dut.translation_get_direct_mem_ptr(txn, dmi));
+            EXPECT_EQ(memory.seen_space, static_cast<gs::QemuSecuritySpace>(domain));
+            EXPECT_EQ(memory.seen_context.secure_valid, domain < 2);
+            EXPECT_EQ(memory.seen_context.secure, domain == 0);
+            EXPECT_EQ(memory.seen_context.requester_id, 16u);
+            EXPECT_EQ(txn.get_address(), HOST_LOGICAL_BASE);
+            EXPECT_EQ(txn.get_extension<RequestContextTlmExtension>(), &incoming);
+            EXPECT_FALSE(incoming.get_context().secure);
+            EXPECT_EQ(txn.get_extension<gs::QemuMemTxSpaceTlmExtension>(), nullptr);
+        }
+    }
+    write32(dut, ATUROBA0, 0);
+    dut.translation_b_transport(txn, delay);
+    EXPECT_EQ(memory.seen_space, gs::QemuSecuritySpace::NonSecure);
+    dut.p_permitted_security_domains = ATU_DOMAIN_SECURE;
+    dut.translation_b_transport(txn, delay);
+    EXPECT_EQ(txn.get_response_status(), tlm::TLM_ADDRESS_ERROR_RESPONSE);
+    incoming.get_context().secure = true;
+    EXPECT_FALSE(dut.translation_get_direct_mem_ptr(txn, dmi));
+
+    gs::QemuMemTxSpaceTlmExtension realm;
+    realm.value = gs::QemuSecuritySpace::Realm;
+    txn.set_extension(&realm);
+    dut.translation_b_transport(txn, delay);
+    EXPECT_EQ(txn.get_response_status(), tlm::TLM_ADDRESS_ERROR_RESPONSE);
+    dut.p_permitted_security_domains = 0xf;
+    dut.translation_b_transport(txn, delay);
+    EXPECT_EQ(memory.seen_space, gs::QemuSecuritySpace::Realm);
+    EXPECT_EQ(txn.get_extension<gs::QemuMemTxSpaceTlmExtension>(), &realm);
+    txn.clear_extension(&realm);
+    txn.clear_extension(&incoming);
+    gs::QemuMemTxUnspecifiedTlmExtension untagged;
+    untagged.value = true;
+    txn.set_extension(&untagged);
+    dut.p_permitted_security_domains = ATU_DOMAIN_SECURE;
+    dut.translation_b_transport(txn, delay);
+    EXPECT_EQ(txn.get_response_status(), tlm::TLM_ADDRESS_ERROR_RESPONSE);
+    write32(dut, ATUROBA0, 2u << ATUROBA_AXPROT1_OFF);
+    dut.translation_b_transport(txn, delay);
+    EXPECT_EQ(memory.seen_space, gs::QemuSecuritySpace::Secure);
+    EXPECT_TRUE(memory.seen_context.secure_valid);
+    EXPECT_FALSE(memory.seen_context.requester_valid);
+    EXPECT_EQ(txn.get_extension<RequestContextTlmExtension>(), nullptr);
+    EXPECT_TRUE(txn.get_extension<gs::QemuMemTxUnspecifiedTlmExtension>()->value);
+    txn.clear_extension(&untagged);
 }
 
 TEST(RseAtuTest, GrantsTranslatedDmiForEnabledRegion)
