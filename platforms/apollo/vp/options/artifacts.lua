@@ -2,7 +2,7 @@
 -- Host artifacts policy, evaluated once before hardware construction.
 return function(options, apollo_dir)
     options.root = apollo_dir.."../../../../../"
-    options.deploy = options.root.."build/tmp_baremetal/deploy/images/fvp-rd-aspen/"
+    options.deploy = options.root.."build/tmp/deploy/images/fvp-rd-aspen/"
 
     options.rse_rom = options.getenv_or("QBOX_RDASPEN_RSE_ROM", options.deploy.."rse-rom-image.img")
     options.rse_flash = options.getenv_or("QBOX_RDASPEN_RSE_FLASH", options.deploy.."rse-flash-image.img")

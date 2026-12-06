@@ -1366,9 +1366,9 @@ then run both modes with the top-level helpers:
 python3 scripts/test/prepare_qbox_apollo_pcie_irq_profile.py \
   --fvp-reference-gate \
     .omo/evidence/apollo-gic-its/final/F2/cycle2/integration-current/fvp-reference-gate-current.json \
-  --base-disk build/tmp_baremetal/deploy/images/apollo-qvp/nexios-bsp-initramfs-apollo-qvp.wic \
-  --base-dtb build/tmp_baremetal/deploy/images/apollo-qvp/apollo-qvp-saturn-v.dtb \
-  --base-initramfs build/tmp_baremetal/deploy/images/apollo-qvp/nexios-bsp-initramfs-apollo-qvp.cpio.gz \
+  --base-disk build/tmp/deploy/images/apollo-qvp/nexios-bsp-initramfs-apollo-qvp.wic \
+  --base-dtb build/tmp/deploy/images/apollo-qvp/apollo-qvp-saturn-v.dtb \
+  --base-initramfs build/tmp/deploy/images/apollo-qvp/nexios-bsp-initramfs-apollo-qvp.cpio.gz \
   --output-dir build/qbox-apollo-qvp/pcie-irq-profile
 QBOX_APOLLO_NUM_CPUS=4 QBOX_APOLLO_PCIE_IRQ_TEST=true \
 ./run_qbox_yocto.sh --headless --exit-after-pass --timeout 600 \
@@ -1577,13 +1577,13 @@ python3 scripts/test/audit_qbox_apollo_fvp_full_coverage.py \
 For the active Yocto image, build with `./yocto_build.sh` and use
 `--rootfs-bootargs-profile none`. Supply the QBox provider and all firmware,
 DTB, Safety Island, provisioning, capsule, and WIC arguments from
-`build/tmp_baremetal`; do not silently mix a local rootfs with the Yocto
+`build/tmp`; do not silently mix a local rootfs with the Yocto
 provider. The verified provider and WIC paths were:
 
 ```text
-build/tmp_baremetal/sysroots-components/x86_64/
+build/tmp/sysroots-components/x86_64/
   qbox-apollo-qvp-native/usr/bin/platforms-vp
-build/tmp_baremetal/deploy/images/apollo-qvp/
+build/tmp/deploy/images/apollo-qvp/
   nexios-image-apollo-qvp.wic
 ```
 
