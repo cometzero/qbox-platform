@@ -10,6 +10,9 @@
 #include <iomanip>
 #include <iostream>
 #include <limits>
+#include <mutex>
+#include "ni710ae_cfg2.h"
+#include "ni710ae_policy.h"
 #include <vector>
 
 #include <cci_configuration>
@@ -24,7 +27,7 @@
 #include <tlm_utils/simple_initiator_socket.h>
 #include <tlm_utils/simple_target_socket.h>
 
-class host_ni710ae_nci : public sc_core::sc_module
+class host_ni710ae_nci : public sc_core::sc_module, public ni710ae_policy
 {
     static constexpr uint64_t REG_BYTES = 0x10000;
     static constexpr uint32_t ROOT_OFFSET = 0x0000;
@@ -86,6 +89,8 @@ class host_ni710ae_nci : public sc_core::sc_module
     uint64_t m_last_denied_origin = 0;
     uint32_t m_last_denied_domain = 0;
     uint32_t m_last_denied_requester = 0;
+    ni710ae_cfg2 m_cfg2;
+    mutable std::mutex m_cfg2_mutex;
     bool m_dmi_invalidation_pending = false;
     sc_core::sc_event m_dmi_invalidation_event;
     gs::runonsysc m_fault_run_on_sysc;
@@ -194,6 +199,11 @@ class host_ni710ae_nci : public sc_core::sc_module
         m_last_denied_origin = 0;
         m_last_denied_domain = 0;
         m_last_denied_requester = 0;
+        if (ni710ae_cfg2::supports(p_topology)) {
+            std::lock_guard<std::mutex> lock(m_cfg2_mutex);
+            m_cfg2.reset(p_topology);
+            return;
+        }
         const auto components = components_for_topology(p_topology.get_value());
         store32(ROOT_OFFSET, node_type_word(NODE_TYPE_GCN, 0));
         store32(DOMAIN_CHILD_INFO, static_cast<uint32_t>(components.size()));
@@ -501,8 +511,36 @@ class host_ni710ae_nci : public sc_core::sc_module
         const unsigned int len = trans.get_data_length();
         uint8_t* data = trans.get_data_ptr();
 
+        if (ni710ae_cfg2::supports(p_topology)) {
+            if (ni710ae_security(trans) != 1 || !data || offset >= 0x100000 ||
+                (offset & 3) || len != 4) {
+                trans.set_response_status(tlm::TLM_ADDRESS_ERROR_RESPONSE);
+                return false;
+            }
+            if (trans.get_byte_enable_ptr() || (trans.get_streaming_width() && trans.get_streaming_width() < len)) {
+                trans.set_response_status(tlm::TLM_BURST_ERROR_RESPONSE);
+                return false;
+            }
+            uint32_t value = 0;
+            bool ok = false;
+            std::lock_guard<std::mutex> lock(m_cfg2_mutex);
+            if (trans.is_read()) {
+                ok = m_cfg2.read(offset, value);
+                std::memcpy(data, &value, sizeof(value));
+            } else if (trans.is_write()) {
+                std::memcpy(&value, data, sizeof(value));
+                ok = m_cfg2.write(offset, value);
+            } else {
+                trans.set_response_status(tlm::TLM_COMMAND_ERROR_RESPONSE);
+                return false;
+            }
+            trace_access(trans, offset, len, debug);
+            trans.set_response_status(ok ? tlm::TLM_OK_RESPONSE : tlm::TLM_ADDRESS_ERROR_RESPONSE);
+            return ok;
+        }
+
         if (data == nullptr || !is_supported_length(len) ||
-            offset + len > m_regs.size()) {
+            offset > m_regs.size() - len) {
             trans.set_response_status(tlm::TLM_ADDRESS_ERROR_RESPONSE);
             return false;
         }
@@ -568,8 +606,69 @@ public:
     tlm_utils::simple_initiator_socket_b<
         host_ni710ae_nci, DEFAULT_TLM_BUSWIDTH, tlm::tlm_base_protocol_types,
         sc_core::SC_ZERO_OR_MORE_BOUND> initiator_socket;
+    tlm_utils::simple_initiator_socket_optional<host_ni710ae_nci, DEFAULT_TLM_BUSWIDTH> fmu_error_socket;
     InitiatorSignalSocket<bool> apu_fault;
     TargetSignalSocket<bool> reset;
+
+    bool has_cfg2_apu(uint32_t base) const override
+    {
+        std::lock_guard<std::mutex> lock(m_cfg2_mutex);
+        return m_cfg2.has_apu(base);
+    }
+
+    bool permits(uint32_t base, int requester, int secure, tlm::tlm_generic_payload& trans) override
+    {
+        const auto addr = trans.get_address();
+        const auto len = trans.get_data_length();
+        uint32_t control, node;
+        {
+            std::lock_guard<std::mutex> lock(m_cfg2_mutex);
+            control = m_cfg2.control(base);
+            if (!(control & 1))
+                return true;
+            if (secure >= 0 && len && uint64_t(len - 1) <= UINT64_MAX - addr) {
+                const uint32_t required = (trans.is_read() ? APU_NS_READ : APU_NS_WRITE) << secure;
+                const auto last_page = (addr + len - 1) >> 12;
+                auto page = addr >> 12;
+                for (; page <= last_page; ++page) {
+                    if (!(m_cfg2.permissions(base, page << 12, requester) & required))
+                        break;
+                }
+                if (page > last_page)
+                    return true;
+            }
+            node = m_cfg2.node_id(base);
+            record_denied(trans);
+            trace_denied(trans);
+        }
+        if (control & 2)
+            m_fault_run_on_sysc.run_on_sysc([this, node] {
+                if (fmu_error_socket.size()) {
+                    // Endpoint identity and the APU safety mechanism, not the
+                    // index at which this particular FMU stores its record.
+                    uint32_t packet[2] = {node, 10};
+                    tlm::tlm_generic_payload report;
+                    report.set_command(tlm::TLM_WRITE_COMMAND);
+                    report.set_address(4);
+                    report.set_data_ptr(reinterpret_cast<unsigned char*>(packet));
+                    report.set_data_length(sizeof(packet));
+                    report.set_streaming_width(sizeof(packet));
+                    sc_core::sc_time delay = sc_core::SC_ZERO_TIME;
+                    fmu_error_socket->b_transport(report, delay);
+                    if (report.is_response_error())
+                        SC_REPORT_ERROR(name(), "Local FMU rejected NI-710AE endpoint error");
+                }
+                if (apu_fault.size()) {
+                    apu_fault->write(true);
+                    apu_fault->write(false);
+                }
+            });
+        if (trans.is_read())
+            std::memset(trans.get_data_ptr(), 0, len);
+        trans.set_response_status((control & APU_CTLR_SYNC_ERROR) ?
+            tlm::TLM_GENERIC_ERROR_RESPONSE : tlm::TLM_OK_RESPONSE);
+        return false;
+    }
 
     void reset_model()
     {
@@ -591,6 +690,7 @@ public:
         , target_socket("target_socket")
         , protected_target_socket("protected_target_socket")
         , initiator_socket("initiator_socket")
+        , fmu_error_socket("fmu_error_socket")
         , apu_fault("apu_fault")
         , reset("reset")
     {

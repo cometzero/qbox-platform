@@ -287,6 +287,7 @@ set(QBOX_APOLLO_REQUIRED_TARGETS
     host_cmn_cyprus
     host_gtimer
     host_ni710ae_nci
+    host_ni710ae_apu_gate
     host_ppu
     cc3xx
     dma350

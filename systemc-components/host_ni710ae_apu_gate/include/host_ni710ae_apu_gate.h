@@ -1,0 +1,103 @@
+/* SPDX-License-Identifier: BSD-3-Clause */
+#pragma once
+
+#include <cstdint>
+#include <string>
+#include <cci_configuration>
+#include <module_factory_registery.h>
+#include <systemc>
+#include <tlm_sockets_buswidth.h>
+#include <tlm_utils/simple_initiator_socket.h>
+#include <tlm_utils/simple_target_socket.h>
+#include <ni710ae_policy.h>
+
+class host_ni710ae_apu_gate : public sc_core::sc_module
+{
+    ni710ae_policy* m_policy = nullptr;
+
+    bool resolve_policy()
+    {
+        std::string name = p_nci.get_value();
+        if (name.find('.') == std::string::npos && get_parent_object())
+            name = std::string(get_parent_object()->name()) + "." + name;
+        auto* nci = dynamic_cast<ni710ae_policy*>(sc_core::sc_find_object(name.c_str()));
+        if (!nci || !nci->has_cfg2_apu(p_apu_offset) || p_apuid < -1 || p_apuid > 255 ||
+            p_output_secure < -1 || p_output_secure > 1)
+            return false;
+        m_policy = nci;
+        return true;
+    }
+
+    bool allowed(tlm::tlm_generic_payload& trans)
+    {
+        trans.set_dmi_allowed(false);
+        if (!trans.get_data_ptr() || !trans.get_data_length() || (!trans.is_read() && !trans.is_write())) {
+            trans.set_response_status(tlm::TLM_COMMAND_ERROR_RESPONSE);
+            return false;
+        }
+        // The image loader may issue debug transactions from an elaboration
+        // callback before the kernel visits this module.
+        if (!m_policy && !resolve_policy()) {
+            trans.set_response_status(tlm::TLM_ADDRESS_ERROR_RESPONSE);
+            return false;
+        }
+        int requester = p_apuid.get_value();
+        if (requester == -1) {
+            const auto* extension = trans.get_extension<RequestContextTlmExtension>();
+            if (extension && extension->get_context().requester_valid && extension->get_context().requester_id <= 255)
+                requester = extension->get_context().requester_id;
+        }
+        const int secure = p_output_secure == -1 ? ni710ae_security(trans) : p_output_secure.get_value();
+        return m_policy->permits(p_apu_offset, requester, secure, trans);
+    }
+
+public:
+    cci::cci_param<std::string> p_nci;
+    cci::cci_param<uint32_t> p_apu_offset;
+    cci::cci_param<int> p_apuid, p_output_secure;
+    tlm_utils::simple_target_socket<host_ni710ae_apu_gate, DEFAULT_TLM_BUSWIDTH> target_socket;
+    tlm_utils::simple_initiator_socket<host_ni710ae_apu_gate, DEFAULT_TLM_BUSWIDTH> initiator_socket;
+
+    explicit host_ni710ae_apu_gate(sc_core::sc_module_name name)
+        : sc_core::sc_module(name), p_nci("nci", ""), p_apu_offset("apu_offset", 0),
+          p_apuid("apuid", -1), p_output_secure("output_secure", -1),
+          target_socket("target_socket"), initiator_socket("initiator_socket")
+    {
+        target_socket.register_b_transport(this, &host_ni710ae_apu_gate::b_transport);
+        target_socket.register_transport_dbg(this, &host_ni710ae_apu_gate::transport_dbg);
+        target_socket.register_get_direct_mem_ptr(this, &host_ni710ae_apu_gate::get_direct_mem_ptr);
+    }
+
+    void before_end_of_elaboration() override { resolve_policy(); }
+
+    void end_of_elaboration() override
+    {
+        if (!resolve_policy())
+            SC_REPORT_FATAL(name(), "Invalid NI-710AE APU, requester ID or output security");
+    }
+
+    void b_transport(tlm::tlm_generic_payload& trans, sc_core::sc_time& delay)
+    {
+        if (allowed(trans)) {
+            initiator_socket->b_transport(trans, delay);
+            trans.set_dmi_allowed(false);
+        }
+    }
+
+    unsigned transport_dbg(tlm::tlm_generic_payload& trans)
+    {
+        if (!allowed(trans))
+            return trans.is_response_ok() ? trans.get_data_length() : 0;
+        const unsigned n = initiator_socket->transport_dbg(trans);
+        trans.set_dmi_allowed(false);
+        return n;
+    }
+
+    bool get_direct_mem_ptr(tlm::tlm_generic_payload& trans, tlm::tlm_dmi&)
+    {
+        // DMI has no per-access requester or PAS. Always check the actual
+        // transaction and current APU registers, including on debug accesses.
+        trans.set_dmi_allowed(false);
+        return false;
+    }
+};

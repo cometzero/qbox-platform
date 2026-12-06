@@ -1,0 +1,2 @@
+gs_create_dymod(host_ni710ae_apu_gate)
+target_link_libraries(host_ni710ae_apu_gate PUBLIC host_ni710ae_nci)

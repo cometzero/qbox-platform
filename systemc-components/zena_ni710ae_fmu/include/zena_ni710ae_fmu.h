@@ -348,8 +348,10 @@ public:
     {
         (void)delay;
         tx.set_dmi_allowed(false);
-        if (!tx.is_write() || tx.get_address() || tx.get_data_length() != 4 ||
-            !tx.get_data_ptr() || tx.get_streaming_width() < 4) {
+        const bool endpoint = tx.get_address() == 4;
+        const unsigned length = endpoint ? 8 : 4;
+        if (!tx.is_write() || (!endpoint && tx.get_address()) || tx.get_data_length() != length ||
+            !tx.get_data_ptr() || tx.get_streaming_width() < length) {
             tx.set_response_status(tlm::TLM_COMMAND_ERROR_RESPONSE); return;
         }
         const auto* enables = tx.get_byte_enable_ptr();
@@ -357,15 +359,22 @@ public:
         if (enables && !enable_length) {
             tx.set_response_status(tlm::TLM_BYTE_ENABLE_ERROR_RESPONSE); return;
         }
-        for (unsigned i = 0; enables && i < 4; ++i) {
+        for (unsigned i = 0; enables && i < length; ++i) {
             if (enables[i % enable_length] != 0xff) {
                 tx.set_response_status(tlm::TLM_BYTE_ENABLE_ERROR_RESPONSE); return;
             }
         }
         uint32_t value;
         std::memcpy(&value, tx.get_data_ptr(), 4);
-        const bool valid = !(value & 0xfc00ff00u) &&
-            runtime_report_error(value >> 16, value & 0x3f, (value >> 6) & 3);
+        unsigned record = value >> 16;
+        if (endpoint) {
+            const auto it = std::find(m_node_info.begin(), m_node_info.end(), value);
+            record = it - m_node_info.begin();
+            std::memcpy(&value, tx.get_data_ptr() + 4, 4);
+        }
+        const uint32_t reserved = endpoint ? 0xffffff00u : 0xfc00ff00u;
+        const bool valid = !(value & reserved) &&
+            runtime_report_error(record, value & 0x3f, (value >> 6) & 3);
         tx.set_response_status(valid ? tlm::TLM_OK_RESPONSE : tlm::TLM_ADDRESS_ERROR_RESPONSE);
     }
 };
