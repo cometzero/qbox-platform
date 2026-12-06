@@ -596,7 +596,9 @@ RSE-programmed AP/SI/SMDEXP ATUs or an explicitly declared static SCMI/HIPC,
 shared-SRAM, or GIC window. Broad passthrough is forbidden.
 
 AP accesses the 512 KiB HIPC SRAM directly at `0x00100000`. SI CL1 sees
-the same SRAM through `si_cl1_hipc_bridge` at `0xe0130000`. In the AP
+the same SRAM through `si_cl1_hipc_bridge` at `0xe0130000`. The bridge
+feeds the shared SI ATU at that logical address. RSE configures the target
+address and Secure PAS in `SI_ATU_REGION_IDX_SHARED_SRAM_NS`. In the AP
 address space, `0xe0130000` belongs to DRAM. SI CL0 reaches the SI CL1
 SCMI window through a separate bridge.
 Local targets, CPU initiators, GPEX, and loaders bind to their domain router,
