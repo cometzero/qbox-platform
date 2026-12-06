@@ -1458,16 +1458,34 @@ private:
         timing_add(m_stats.sha256_finish_ns, timing);
     }
 
+    // AXI DMA bursts must end at each 4 KiB boundary. Adjacent pages may
+    // belong to different memory targets even within one DMA descriptor.
+    template <typename Byte>
+    bool transfer_memory(bool (memory_if::*transfer)(uint64_t, Byte*, unsigned int),
+                         uint64_t address, Byte* data, unsigned int len)
+    {
+        if (m_memory == nullptr) {
+            return false;
+        }
+        while (len != 0) {
+            constexpr unsigned int page_size = 4096;
+            const unsigned int to_boundary = page_size - (address % page_size);
+            const unsigned int n = std::min(len, to_boundary);
+            if (!(m_memory->*transfer)(address, data, n)) {
+                return false;
+            }
+            address += n;
+            data += n;
+            len -= n;
+        }
+        return true;
+    }
+
     bool mem_read(uint64_t address, uint8_t* data, unsigned int len)
     {
         ++m_stats.mem_read_ops;
         m_stats.mem_read_bytes += len;
-        if (m_memory == nullptr) {
-            ++m_stats.mem_read_failures;
-            return false;
-        }
-
-        if (!m_memory->read(address, data, len)) {
+        if (!transfer_memory(&memory_if::read, address, data, len)) {
             ++m_stats.mem_read_failures;
             return false;
         }
@@ -1478,12 +1496,7 @@ private:
     {
         ++m_stats.mem_write_ops;
         m_stats.mem_write_bytes += len;
-        if (m_memory == nullptr) {
-            ++m_stats.mem_write_failures;
-            return false;
-        }
-
-        if (!m_memory->write(address, data, len)) {
+        if (!transfer_memory(&memory_if::write, address, data, len)) {
             ++m_stats.mem_write_failures;
             return false;
         }

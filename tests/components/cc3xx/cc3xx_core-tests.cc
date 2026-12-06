@@ -79,7 +79,8 @@ public:
 
     bool read(uint64_t address, uint8_t* data, unsigned int len) override
     {
-        if (data == nullptr || address + len > bytes.size()) {
+        if (data == nullptr || address + len > bytes.size() ||
+            len > 0x1000 - (address % 0x1000)) {
             return false;
         }
         std::memcpy(data, bytes.data() + address, len);
@@ -88,7 +89,8 @@ public:
 
     bool write(uint64_t address, const uint8_t* data, unsigned int len) override
     {
-        if (data == nullptr || address + len > bytes.size()) {
+        if (data == nullptr || address + len > bytes.size() ||
+            len > 0x1000 - (address % 0x1000)) {
             return false;
         }
         std::memcpy(bytes.data() + address, data, len);
@@ -425,10 +427,12 @@ TEST(Cc3xxCoreTest, HmacSha224MatchesRfc4231Vector)
     }
 }
 
-TEST(Cc3xxCoreTest, AesCtrDmaUsesMemoryInterface)
+TEST(Cc3xxCoreTest, AesCtrDmaCrossesAdjacentPages)
 {
     Cc3xxCore dut("cc3xx_core");
-    TestMemory memory(0x100);
+    TestMemory memory(0x3000);
+    constexpr uint32_t src = 0xff8;
+    constexpr uint32_t dst = 0x1ffc;
     dut.set_memory(&memory);
 
     const uint8_t key[] = {
@@ -448,19 +452,19 @@ TEST(Cc3xxCoreTest, AesCtrDmaUsesMemoryInterface)
         0xe9, 0x3d, 0x7e, 0x11, 0x73, 0x93, 0x17, 0x2a,
     };
 
-    std::memcpy(memory.bytes.data() + 0x20, ciphertext, sizeof(ciphertext));
+    std::memcpy(memory.bytes.data() + src, ciphertext, sizeof(ciphertext));
     write_reg_bytes(dut, AES_KEY_0, key, sizeof(key));
     write_reg_bytes(dut, AES_CTR_0, counter, sizeof(counter));
     write32(dut, AES_CONTROL, (CC3XX_AES_KEYSIZE_128 << 12) |
                               (CC3XX_AES_MODE_CTR << 2));
     write32(dut, CRYPTO_CTL, CC3XX_ENGINE_AES);
-    write32(dut, DOUT_DST_LLI_WORD0, 0x60);
+    write32(dut, DOUT_DST_LLI_WORD0, dst);
     write32(dut, DOUT_DST_LLI_WORD1, sizeof(ciphertext));
     write32(dut, HOST_RGF_ICR, SYM_DMA_COMPLETED | DOUT_TO_MEM_INT);
-    write32(dut, DIN_SRC_LLI_WORD0, 0x20);
+    write32(dut, DIN_SRC_LLI_WORD0, src);
     write32(dut, DIN_SRC_LLI_WORD1, sizeof(ciphertext));
 
-    EXPECT_EQ(std::memcmp(memory.bytes.data() + 0x60, plaintext,
+    EXPECT_EQ(std::memcmp(memory.bytes.data() + dst, plaintext,
                           sizeof(plaintext)), 0);
 }
 
