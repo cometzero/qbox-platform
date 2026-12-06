@@ -726,6 +726,9 @@ source has cleared. Non-secure recovery completes through the SCP IRQ
 rearm path instead. The asynchronous
 fanout preserves assertion and release edges; the QEMU reset bridge retains
 its completion handshake. CPU0 power-on invokes this AP peripheral reset.
+The AP reset loader writes the SDS reset syndrome. CPU0 starts at `0x82000`
+and executes the BL2 image authenticated and loaded by RSE. TF-A initializes
+its own BSS and translation tables.
 SCP clears and checks IRQ pending state before rearming watchdog recovery;
 both observed recovery cycles rearmed IRQ321 with enabled=1 and pending=0.
 Secure watchdog

@@ -7,31 +7,10 @@ local AP_BOOT = {
     sds_reset_syndrome_offset = 0x00000050;
     reset_syndrome_system_reset_req = 0x00000008;
     bl2_offset = 0x00082000;
-    bl2_data_offset = 0x00098000;
-    bl2_stacks_offset = 0x00098F40;
-    bl2_bss_offset = 0x0009A000;
-    bl2_xlat_offset = 0x000A2000;
-    bl2_data_elf_offset = 0x00017000;
-    bl2_data_size = 0x00000F35;
-    bl2_stacks_size = 0x00001000;
-    bl2_bss_size = 0x00008000;
-    bl2_xlat_size = 0x0000E000;
 }
 
 function boot.define(ctx, platform)
     local options = ctx.options
-
-    local AP_BL2_RESET = {
-        data_phys_base = AP_SHARED_SRAM_BASE + AP_BOOT.bl2_data_offset;
-        stacks_phys_base = AP_SHARED_SRAM_BASE + AP_BOOT.bl2_stacks_offset;
-        bss_phys_base = AP_SHARED_SRAM_BASE + AP_BOOT.bl2_bss_offset;
-        xlat_phys_base = AP_SHARED_SRAM_BASE + AP_BOOT.bl2_xlat_offset;
-        data_elf_offset = AP_BOOT.bl2_data_elf_offset;
-        data_size = AP_BOOT.bl2_data_size;
-        stacks_size = AP_BOOT.bl2_stacks_size;
-        bss_size = AP_BOOT.bl2_bss_size;
-        xlat_size = AP_BOOT.bl2_xlat_size;
-    }
 
     local HOST_AP_SDS_REGION_DATA = {
         0x1007AA7A, AP_SDS_MEM_SIZE,
@@ -60,30 +39,7 @@ function boot.define(ctx, platform)
             request_secure = true;
             request_secure_valid = true;
             initiator_socket = {bind = "&system_router.target_socket"};
-            {
-                bin_file = options.AP_BL2_ELF;
-                address = AP_BL2_RESET.data_phys_base;
-                bin_file_offset = AP_BL2_RESET.data_elf_offset;
-                bin_file_size = AP_BL2_RESET.data_size;
-            };
-            {
-                bin_file = "/dev/zero";
-                address = AP_BL2_RESET.stacks_phys_base;
-                bin_file_offset = 0;
-                bin_file_size = AP_BL2_RESET.stacks_size;
-            };
-            {
-                bin_file = "/dev/zero";
-                address = AP_BL2_RESET.bss_phys_base;
-                bin_file_offset = 0;
-                bin_file_size = AP_BL2_RESET.bss_size;
-            };
-            {
-                bin_file = "/dev/zero";
-                address = AP_BL2_RESET.xlat_phys_base;
-                bin_file_offset = 0;
-                bin_file_size = AP_BL2_RESET.xlat_size;
-            };
+            -- BL2 text and data come from the authenticated RSE image.
             {
                 address = (AP_SHARED_SRAM_BASE + AP_BOOT.sds_reset_syndrome_offset);
                 data = {AP_BOOT.reset_syndrome_system_reset_req};

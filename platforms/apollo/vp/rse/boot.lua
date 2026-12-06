@@ -5,7 +5,6 @@ local RSE_ROM_SECURE_BASE = 0x11000000
 local module = {}
 
 function module.create(ctx)
-    local AP_BL2_ELF = ctx.options.AP_BL2_ELF
     local AP_NUM_CPUS = ctx.options.AP_NUM_CPUS
     local ap_flash = ctx.options.ap_flash
     local primary_console_log = ctx.options.primary_console_log
@@ -36,7 +35,6 @@ function module.create(ctx)
         print("rse flash backend: " .. rse_flash_backend)
         print("rse otp:      " .. rse_otp)
         print("ap flash:     " .. ap_flash)
-        print("ap bl2 elf:   " .. AP_BL2_ELF)
         print("provisioning: " .. provisioning_bundle)
         print("rse log:      " .. rse_log)
         print("secure log:   " .. secure_console_log)

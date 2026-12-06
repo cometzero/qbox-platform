@@ -11,9 +11,6 @@ return function(options, apollo_dir)
     options.flash_writeback = options.getenv_or("QBOX_RDASPEN_FLASH_WRITEBACK", "false") == "true"
     options.flash_defer_backing_flush_interval =
         options.getenv_number_or("QBOX_RDASPEN_FLASH_DEFER_FLUSH_INTERVAL", 1024)
-    options.AP_BL2_ELF = options.getenv_or(
-        "QBOX_RDASPEN_AP_BL2_ELF",
-        options.root.."build/tmp_baremetal/work/fvp_rd_aspen-poky-linux/trusted-firmware-a/2.14.0+git/build/rdaspen/debug/bl2/bl2.elf")
     options.ap_virtio = {
         disk_image = options.getenv_or("QBOX_RDASPEN_ROOTFS", options.deploy.."baremetal-image-fvp-rd-aspen.wic");
         extra_disk_images = {
