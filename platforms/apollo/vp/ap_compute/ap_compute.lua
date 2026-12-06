@@ -22,14 +22,15 @@ function module.apply(ctx, platform)
     console.connect(ctx, platform)
     boot.define(ctx, platform)
     if platform.ap_router then
+        local ap_bus = platform.ni_ap_direct and "&ni_ap_direct.target_socket" or "&ap_router.target_socket"
         if platform.ap_global_peripheral_initiator then
             platform.ap_global_peripheral_initiator.global_initiator = {
-                bind = "&ap_router.target_socket";
+                bind = ap_bus;
             }
         end
         if platform.ap_bl2_reset_loader then
             platform.ap_bl2_reset_loader.initiator_socket = {
-                bind = "&ap_router.target_socket";
+                bind = ap_bus;
             }
         end
     end

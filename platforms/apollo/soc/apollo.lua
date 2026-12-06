@@ -3,6 +3,7 @@
 local dir = debug.getinfo(1, "S").source:sub(2):match("(.*/)") or "./"
 local config = dofile(dir .. "config.lua")
 local reset = dofile(dir .. "hw-block/fabric/reset.lua")
+local host_ni = dofile(dir .. "hw-block/fabric/host_ni710ae.lua")
 local adapters = dofile(dir .. "reset-adapters.lua")
 local soc = {
     rse = dofile(dir .. "hw-block/rse/rse.lua");
@@ -51,6 +52,7 @@ function soc.define(ctx, platform)
     ctx.hardware.si_cl1.define_host(ctx, platform)
     ctx.hardware.si_cl0.define(ctx, platform)
     ctx.hardware.si_cl1.define(ctx, platform)
+    host_ni.connect(ctx, platform)
 end
 
 function soc.create(ctx)

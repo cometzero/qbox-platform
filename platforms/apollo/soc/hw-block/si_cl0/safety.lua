@@ -151,6 +151,13 @@ function module.create(ctx, _runtime)
         platform.si_cl0_ni710ae_sys_ctrl = {
             moduletype = "zena_ni710ae_fmu";
             node_index = 0x14;
+            -- ERR_MISC0 node identities in FMU record order.
+            node_info = {
+                0x4, 0x10004, 0x20004, 0x5, 0x10005, 0x20005, 0x30005,
+                0x40005, 0x50005, 0x60005, 0x70005, 0x80005, 0x90005,
+                0xa0005, 0xb0005, 0xc0009, 0x110006, 0x120006, 0x130006,
+                0x140006, 0x61,
+            };
             parent_bank = 1;
             parent_critical_record = 68;
             parent_non_critical_record = 66;
@@ -170,6 +177,12 @@ function module.create(ctx, _runtime)
         platform.si_cl0_ni710ae_smd = {
             moduletype = "zena_ni710ae_fmu";
             node_index = 0x17;
+            node_info = {
+                0x4, 0x10004, 0x20004, 0x30004, 0x40004, 0x50004,
+                0x5, 0x10005, 0x20005, 0x30005, 0x40005, 0x50005,
+                0x60005, 0x70009, 0x80009, 0x90009, 0xa0009, 0xb0009,
+                0x130006, 0x140006, 0x150006, 0x160006, 0x170006, 0x61,
+            };
             parent_bank = 1;
             parent_critical_record = 167;
             parent_non_critical_record = 165;

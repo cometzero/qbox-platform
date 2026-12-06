@@ -105,6 +105,9 @@ return function(options)
         targets[#targets + 1] = "&si_cl0_ni710ae_primary_nci.reset"
         targets[#targets + 1] = "&si_cl0_ni710ae_secondary_nci.reset"
         targets[#targets + 1] = "&si_cl0_ni710ae_mhu_nci.reset"
+        for _, ni in ipairs({"sysctrl", "peripheral", "dsu0", "dsu1", "dsu2", "dsu3", "smd"}) do
+            targets[#targets + 1] = "&host_ni710ae_" .. ni .. ".reset"
+        end
         if options.enable_ap_cpus then
             for cluster = 0, 3 do
                 targets[#targets + 1] = "&ap_cl" .. cluster .. "_ni710ae_fmu.reset_in"

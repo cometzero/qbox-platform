@@ -588,12 +588,12 @@ top-level local constant tables in `fabric.lua`, `rse.lua`, `ap_compute.lua`,
 the block that implements the corresponding behavior. Active SI interrupt
 routing remains owned by `si_cl0.lua`.
 
-The runtime currently instantiates `system_router`, `ap_router`,
-`smd_router`, `rse_router`, `si_cl0_router`, and `si_cl1_router`. The
-`system_to_smd_nci` bridge decodes only the SMD high-nibble. AP and both SI
-views have no broad one-to-one system bridge: cross-domain traffic uses the
-RSE-programmed AP/SI/SMDEXP ATUs or an explicitly declared static SCMI/HIPC,
-shared-SRAM, or GIC window. Broad passthrough is forbidden.
+The full-system runtime uses separate AP, SMD, RSE, SI CL0 and SI CL1 address
+views. The `system_to_smd_nci` bridge decodes the SMD high nibble. Each ATU
+output passes through the SMD and peripheral NI port for that master before
+the physical target is selected. Direct AP requests traverse the AP peripheral
+NI, including requests from AP DMA masters. Static bridges connect the physical
+address space to the local SRAM, GIC, timer and peripheral decoders.
 
 AP accesses the 512 KiB HIPC SRAM directly at `0x00100000`. SI CL1 sees
 the same SRAM through `si_cl1_hipc_bridge` at `0xe0130000`. The bridge
@@ -1249,6 +1249,29 @@ read/write permissions. A downstream DMI grant is exposed only when one
 allowed region contains its entire range. Enabling or reprogramming the APU
 coalesces protected DMI invalidation into the next SystemC delta so the MMIO
 instruction that changes policy can complete before QEMU retranslates code.
+
+## Host NI-710AE interconnects
+
+In the complete Cfg2 platform, RSE BL2 discovers seven additional host
+configuration banks through its temporary ATU windows. Each bank has a 1 MiB
+configuration aperture. Both AP CPU counts include all four DSU banks.
+The physical topology and port wiring are defined in
+[host_ni710ae.lua](soc/hw-block/fabric/host_ni710ae.lua).
+
+| Host NI | Physical base | Data path configured by v2.3 RSE BL2 |
+| --- | --- | --- |
+| SYSCTRL | `0x11000000` | AMNI 8 controls the AP GIC programming aperture at `0x20000000–0x27ffffff`. |
+| Peripheral | `0x12000000` | ASNI 1 controls shared SRAM, UART, watchdog, SID and timer windows. |
+| DSU0–3 | `0x140e20000 + 0x04000000 × cluster` | BL2 discovers each DSU topology and its APU capabilities. |
+| SMD | `0x20000d3020000` | AMNIs 0, 4 and 5 control AP expansion, SMB expansion and SMD SRAM. |
+
+The RSE, SI, AP and SMB expansion ATU output ports carry fixed hardware
+requester IDs 62, 32, 0 and 16. Each gate checks the translated transaction
+security attribute and the firmware-programmed region table. For example,
+`0x1b600000–0x1b6bffff` is inside the SMD AP expansion interface and
+outside the two adjacent regions programmed by BL2. A request there still
+reaches the SMD APU. SYSCTRL and SMD fault reports identify the endpoint in
+their respective NI FMUs. A system reset clears all seven host banks.
 
 ## Timer Topology
 
