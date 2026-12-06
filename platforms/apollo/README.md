@@ -104,6 +104,24 @@ The protected CPU path, GIC view priorities and PPU load/reset timing are preser
 The domain aggregator constructs host windows before the cluster hardware.
 Firmware loading and PMIC/vMCU execution extensions remain under `vp/`.
 
+The SMD SMCF MGI and the four AP-cluster MGIs each sample twelve unsigned
+8-bit monitor values. The Apollo FVP supplies synthetic sensor data for this
+profile. QVP generates reproducible raw monitor inputs from `source_seed` or
+accepts three packed 32-bit words through the `sample_words` CCI parameter.
+The model schedules samples against a fixed 125 MHz reference clock.
+
+| Monitor | DMA route to SMD SRAM | SI CL0 interrupt ID |
+| --- | --- | --- |
+| SMD | SMD Expansion ATU, SRAM offset `0x2000` | 288 |
+| AP cluster `i` | AP ATU, SRAM offset `i * 0x100` | 360, 362, 364, 366 |
+
+Firmware programs each MGI's period, write address, DMA header, and interrupt
+mask. The MGI writes the end count after the payload. The SCP reads the
+completed sample through its SI ATU window and computes the SCMI telemetry
+values in its own service. The model covers functional sampling and delivery.
+Physical sensors, PMU-derived activity counts and monitor conversion latency
+require independent models.
+
 SI CL1 keeps CPU, system, power, mailbox, memory, I/O and interconnect modules.
 `system.lua` owns the GIC distributor/redistributors; `vp/si_cl1/reset.lua`
 finalizes the ordered SI execution reset. PPU definitions stay in `power.lua` and

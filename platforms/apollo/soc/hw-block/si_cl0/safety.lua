@@ -1,4 +1,6 @@
 -- SPI constants are socket indices; PPI constants are architectural INTIDs.
+local SI_CL0_SMCF_SMD_SPI = 288 - 32
+local SI_CL0_SMCF_AP_CLUSTER0_SPI = 360 - 32
 local SI_CL0_FMU_CRITICAL_SPI = 128 - 32
 local SI_CL0_FMU_NONCRITICAL_SPI = 129 - 32
 local SI_CL0_AP_RAS_CLUSTER0_SPI = 325 - 32
@@ -214,7 +216,10 @@ function module.create(ctx, _runtime)
             group_id = 0x00000000;
             monitor_count = 1;
             data_values_per_monitor = 12;
-            data_width_bits = 32;
+            data_width_bits = 8;
+            packed = true;
+            dma = {bind = "&si_cl0_router.target_socket"};
+            irq = {bind = "&si_cl0_gic.spi_in_" .. SI_CL0_SMCF_SMD_SPI};
             target_socket = {
                 address = SI_CL0_SMCF_SMD_MGI_PHYS_BASE;
                 size = SI_CL0_ATW16_SMCF_SMD_MGI_SIZE;
@@ -232,7 +237,11 @@ function module.create(ctx, _runtime)
                 group_id = i + 1;
                 monitor_count = 1;
                 data_values_per_monitor = 12;
-                data_width_bits = 32;
+                data_width_bits = 8;
+                packed = true;
+                source_seed = i + 2;
+                dma = {bind = "&ap_router.target_socket"};
+                irq = {bind = "&si_cl0_gic.spi_in_" .. (SI_CL0_SMCF_AP_CLUSTER0_SPI + 2 * i)};
                 target_socket = {
                     address = SI_CL0_AP_CLUSTER_MGI_PHYS_BASE +
                         (i * SI_CL0_CLUSTER_UTILITY_MGI_STRIDE);

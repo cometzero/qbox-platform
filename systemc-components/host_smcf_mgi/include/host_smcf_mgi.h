@@ -4,17 +4,24 @@
 
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <cstring>
 #include <iomanip>
 #include <iostream>
+#include <mutex>
+#include <random>
+#include <vector>
 
+#include <async_event.h>
 #include <cci_configuration>
 #include <module_factory_registery.h>
+#include <ports/initiator-signal-socket.h>
 #include <systemc>
 #include <tlm>
 #include <tlm_sockets_buswidth.h>
+#include <tlm_utils/simple_initiator_socket.h>
 #include <tlm_utils/simple_target_socket.h>
 
 class host_smcf_mgi : public sc_core::sc_module
@@ -26,6 +33,9 @@ class host_smcf_mgi : public sc_core::sc_module
     static constexpr uint32_t FEAT0 = 0x010;
     static constexpr uint32_t FEAT1 = 0x018;
     static constexpr uint32_t SMP_EN = 0x030;
+    static constexpr uint32_t SMP_CFG = 0x038;
+    static constexpr uint32_t SMP_PER = 0x040;
+    static constexpr uint32_t SMP_DLY = 0x048;
     static constexpr uint32_t MON_REQ = 0x060;
     static constexpr uint32_t MON_STAT = 0x070;
     static constexpr uint32_t MODE_REQ0 = 0x090;
@@ -37,6 +47,13 @@ class host_smcf_mgi : public sc_core::sc_module
     static constexpr uint32_t MODE_STAT2 = 0x0d0;
     static constexpr uint32_t MODE_STAT3 = 0x0d8;
     static constexpr uint32_t IRQ_STAT = 0x100;
+    static constexpr uint32_t IRQ_MASK = 0x110;
+    static constexpr uint32_t WREN = 0x160;
+    static constexpr uint32_t WRCFG = 0x168;
+    static constexpr uint32_t WADDR = 0x170;
+    static constexpr uint32_t DATA = 0x700;
+    static constexpr uint32_t SMPID_START = 0xf40;
+    static constexpr uint32_t SMPID_END = 0xf48;
     static constexpr uint32_t ERR_CODE = 0x150;
     static constexpr uint32_t DVLD = 0xf00;
     static constexpr uint32_t IIDR = 0xfc0;
@@ -47,7 +64,20 @@ class host_smcf_mgi : public sc_core::sc_module
     static constexpr uint32_t SMP_EN_ENABLE = (1u << 0);
 
     std::array<uint8_t, REG_BYTES> m_regs{};
+    static constexpr uint32_t IRQ_SAMPLE = 1u << 0;
+    static constexpr uint32_t IRQ_MONITOR = 1u << 1;
+    static constexpr uint32_t IRQ_MODE = 1u << 2;
+    static constexpr uint32_t IRQ_ERROR = 1u << 4;
+    static constexpr uint32_t IRQ_WRITE = 1u << 8;
+    static constexpr uint32_t SUPPORTED_IRQS =
+        IRQ_SAMPLE | IRQ_MONITOR | IRQ_MODE | IRQ_ERROR | IRQ_WRITE;
+
     unsigned int m_trace_count = 0;
+    gs::async_event m_sampling_changed{false};
+    gs::async_event m_irq_changed{false};
+    std::mutex m_mutex;
+    std::mt19937 m_sample_source;
+    uint64_t m_generation = 0;
 
     static bool is_supported_length(unsigned int len)
     {
@@ -56,14 +86,14 @@ class host_smcf_mgi : public sc_core::sc_module
 
     uint32_t load32(uint32_t offset) const
     {
-        uint32_t value = 0;
-        std::memcpy(&value, &m_regs[offset], sizeof(value));
-        return value;
+        return uint32_t(m_regs[offset]) | (uint32_t(m_regs[offset + 1]) << 8) |
+               (uint32_t(m_regs[offset + 2]) << 16) | (uint32_t(m_regs[offset + 3]) << 24);
     }
 
     void store32(uint32_t offset, uint32_t value)
     {
-        std::memcpy(&m_regs[offset], &value, sizeof(value));
+        for (unsigned int i = 0; i < sizeof(value); ++i)
+            m_regs[offset + i] = static_cast<uint8_t>(value >> (8 * i));
     }
 
     uint32_t monitor_mask() const
@@ -88,7 +118,8 @@ class host_smcf_mgi : public sc_core::sc_module
         const auto data_width = p_data_width_bits.get_value();
         const auto encoded_values = data_values == 0 ? 0 : data_values - 1;
         const auto encoded_width = data_width == 0 ? 0 : data_width - 1;
-        return (encoded_values & 0xffffu) | ((encoded_width & 0x3fu) << 22);
+        return (encoded_values & 0xffffu) | ((encoded_width & 0x3fu) << 22) |
+            (p_packed ? 1u << 20 : 0u);
     }
 
     uint32_t make_feat0() const
@@ -119,7 +150,8 @@ class host_smcf_mgi : public sc_core::sc_module
         store32(DATA_INFO, make_data_info());
         store32(FEAT0, make_feat0());
         store32(FEAT1, make_feat1());
-        store32(DVLD, monitor_mask());
+        store32(IRQ_MASK, SUPPORTED_IRQS);
+        m_sample_source.seed(p_source_seed.get_value());
         store32(IIDR, p_iidr.get_value());
         store32(AIDR, p_aidr.get_value());
     }
@@ -130,7 +162,8 @@ class host_smcf_mgi : public sc_core::sc_module
             offset == FEAT1 || offset == MON_STAT || offset == MODE_STAT0 ||
             offset == MODE_STAT1 || offset == MODE_STAT2 ||
             offset == MODE_STAT3 || offset == ERR_CODE || offset == DVLD ||
-            offset == IIDR || offset == AIDR;
+            offset == IIDR || offset == AIDR || offset == SMPID_START ||
+            offset == SMPID_END || (offset >= DATA && offset < DVLD);
     }
 
     void mirror_mode_status(uint32_t offset, uint32_t value)
@@ -145,53 +178,256 @@ class host_smcf_mgi : public sc_core::sc_module
             store32(MODE_STAT3, value);
     }
 
-    void write32(uint32_t offset, uint32_t value)
+    void set_irq(uint32_t bits)
+    {
+        store32(IRQ_STAT, load32(IRQ_STAT) | bits);
+        m_irq_changed.notify(sc_core::SC_ZERO_TIME);
+    }
+
+    void drive_irq()
+    {
+        bool level;
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            level = (load32(IRQ_STAT) & ~load32(IRQ_MASK)) != 0;
+        }
+        if (irq.size())
+            irq->write(level);
+    }
+
+    void sample_error(uint32_t code)
+    {
+        const auto previous = load32(ERR_CODE);
+        store32(ERR_CODE, (previous & (1u << 30)) ? previous | (1u << 31) :
+                                                     (1u << 30) | code);
+        set_irq(IRQ_ERROR);
+    }
+
+    // An Apollo MLI supplies twelve packed bytes. The SCP unpacks them into
+    // 32-bit sample values. Configure sample_words to drive fixed raw stimuli.
+    bool capture_words(std::vector<uint32_t>& frame)
+    {
+        const auto count = p_data_values_per_monitor.get_value();
+        const auto width = p_data_width_bits.get_value();
+        const auto monitors = p_monitor_count.get_value();
+        if (!count || !width || width > 64 || !monitors || monitors > 32)
+            return false;
+        const unsigned int lanes = p_packed && width <= 16 ? (width <= 8 ? 4 : 2) : 1;
+        const uint64_t stride = ((uint64_t(count) + lanes - 1) / lanes) *
+                                (width > 32 ? 2 : 1);
+        const auto word_count = stride * monitors;
+        const auto& stimulus = p_sample_words.get_value();
+        if (word_count > (DVLD - DATA) / 4 ||
+            (!stimulus.empty() && stimulus.size() != word_count))
+            return false;
+        for (size_t i = 0; i < word_count; ++i) {
+            const uint32_t word = stimulus.empty() ? m_sample_source() : stimulus[i];
+            store32(DATA + 4 * i, word);
+            frame.push_back(word);
+        }
+        return true;
+    }
+
+    bool dma_word(uint64_t address, uint32_t value)
+    {
+        if (!dma.size())
+            return false;
+        unsigned char data[4] = {static_cast<uint8_t>(value),
+                                 static_cast<uint8_t>(value >> 8),
+                                 static_cast<uint8_t>(value >> 16),
+                                 static_cast<uint8_t>(value >> 24)};
+        tlm::tlm_generic_payload tx;
+        tx.set_command(tlm::TLM_WRITE_COMMAND);
+        tx.set_address(address);
+        tx.set_data_ptr(data);
+        tx.set_data_length(sizeof(data));
+        tx.set_streaming_width(sizeof(data));
+        sc_core::sc_time delay = sc_core::SC_ZERO_TIME;
+        dma->b_transport(tx, delay);
+        if (delay != sc_core::SC_ZERO_TIME)
+            sc_core::wait(delay);
+        return tx.is_response_ok();
+    }
+
+    void take_sample()
+    {
+        std::vector<uint32_t> frame;
+        size_t end_id = 0;
+        uint32_t id;
+        bool write;
+        uint64_t address;
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            const uint32_t valid = load32(MON_STAT);
+            if (!valid) {
+                sample_error(1); // Sample on disabled monitor.
+                return;
+            }
+            const auto format = load32(WRCFG);
+            id = 0x80000000u | ((load32(SMPID_START) + 1) & 0x0fffffffu);
+            if (format & (1u << 8))
+                frame.push_back(make_grp_id());
+            if (format & (1u << 9))
+                frame.push_back(valid);
+            const auto ids = (format >> 4) & 3u;
+            if (ids && (format & (1u << 10))) {
+                frame.push_back(id);
+                if (ids == 2) {
+                    end_id = frame.size();
+                    frame.push_back(0);
+                }
+            }
+            if (!capture_words(frame)) {
+                sample_error(0);
+                return;
+            }
+            store32(DVLD, valid);
+            store32(SMPID_START, id);
+            store32(SMPID_END, id);
+            write = p_dma_supported && (load32(WREN) & 1u);
+            address = load32(WADDR) | (uint64_t(load32(WADDR + 4)) << 32);
+        }
+
+        // Publish the end count after all payload words. Readers detect an
+        // interrupted or incomplete transfer by comparing the two counts.
+        bool complete = true;
+        if (write) {
+            for (size_t i = 0; complete && i < frame.size(); ++i)
+                complete = dma_word(address + 4 * i, frame[i]);
+            if (complete && end_id)
+                complete = dma_word(address + 4 * end_id, id);
+        }
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (!complete) {
+            sample_error(0);
+            return;
+        }
+        set_irq(IRQ_SAMPLE | (write ? IRQ_WRITE : 0));
+    }
+
+    void sample_thread()
+    {
+        uint64_t last_generation = 0;
+        sc_core::sc_time last_start = sc_core::SC_ZERO_TIME;
+        for (;;) {
+            uint64_t generation;
+            uint32_t cycles;
+            bool enabled;
+            {
+                std::lock_guard<std::mutex> lock(m_mutex);
+                enabled = load32(SMP_EN) & SMP_EN_ENABLE;
+                generation = m_generation;
+                cycles = load32(generation != last_generation ? SMP_DLY : SMP_PER);
+            }
+            if (!enabled) {
+                sc_core::wait(m_sampling_changed);
+                continue;
+            }
+            const sc_core::sc_time duration(std::max(1u, cycles) *
+                                            double(p_clock_period_ns.get_value()),
+                                            sc_core::SC_NS);
+            const auto now = sc_core::sc_time_stamp();
+            const auto deadline = (generation == last_generation ? last_start : now) + duration;
+            if (deadline > now) {
+                sc_core::wait(deadline - now, m_sampling_changed);
+                if (sc_core::sc_time_stamp() < deadline)
+                    continue;
+            }
+            {
+                std::lock_guard<std::mutex> lock(m_mutex);
+                if (generation != m_generation)
+                    continue;
+            }
+            last_generation = generation;
+            last_start = sc_core::sc_time_stamp();
+            take_sample();
+            std::lock_guard<std::mutex> lock(m_mutex);
+            if (generation == m_generation && load32(SMP_CFG) != 1)
+                store32(SMP_EN, 0);
+        }
+    }
+
+    void write32(uint32_t offset, uint32_t value, uint32_t mask)
     {
         if (is_read_only(offset))
             return;
+        if (offset != IRQ_STAT)
+            value = (load32(offset) & ~mask) | (value & mask);
 
         if (offset == MON_REQ) {
             const auto mask = monitor_mask();
+            if (load32(MON_STAT) != (value & mask))
+                set_irq(IRQ_MONITOR);
             store32(MON_REQ, value & mask);
             store32(MON_STAT, value & mask);
             return;
         }
 
         if (offset == SMP_EN) {
-            store32(SMP_EN, value & SMP_EN_ENABLE);
+            if (load32(SMP_EN) != (value & SMP_EN_ENABLE)) {
+                store32(SMP_EN, value & SMP_EN_ENABLE);
+                ++m_generation;
+                m_sampling_changed.notify(sc_core::SC_ZERO_TIME);
+            }
             return;
         }
 
         if (offset == IRQ_STAT) {
             store32(IRQ_STAT, load32(IRQ_STAT) & ~value);
+            if (value & IRQ_ERROR)
+                store32(ERR_CODE, 0);
+            m_irq_changed.notify(sc_core::SC_ZERO_TIME);
+            return;
+        }
+        if (offset == IRQ_MASK) {
+            store32(IRQ_MASK, value & SUPPORTED_IRQS);
+            m_irq_changed.notify(sc_core::SC_ZERO_TIME);
             return;
         }
 
         store32(offset, value);
-        mirror_mode_status(offset, value);
+        if (offset >= MODE_REQ0 && offset <= MODE_REQ3 && !(offset & 7)) {
+            mirror_mode_status(offset, value);
+            set_irq(IRQ_MODE);
+        }
     }
 
     bool access(tlm::tlm_generic_payload& trans, bool debug)
     {
+        std::lock_guard<std::mutex> lock(m_mutex);
         const uint64_t offset = trans.get_address();
         const unsigned int len = trans.get_data_length();
         uint8_t* data = trans.get_data_ptr();
 
         if (data == nullptr || !is_supported_length(len) ||
-            offset + len > m_regs.size()) {
+            offset > m_regs.size() - len) {
             trans.set_response_status(tlm::TLM_ADDRESS_ERROR_RESPONSE);
             return false;
         }
 
+        if (trans.get_byte_enable_ptr() != nullptr) {
+            trans.set_response_status(tlm::TLM_BYTE_ENABLE_ERROR_RESPONSE);
+            return false;
+        }
+        if (trans.get_streaming_width() != 0 && trans.get_streaming_width() < len) {
+            trans.set_response_status(tlm::TLM_BURST_ERROR_RESPONSE);
+            return false;
+        }
         if (trans.get_command() == tlm::TLM_READ_COMMAND) {
             std::memcpy(data, &m_regs[offset], len);
         } else if (trans.get_command() == tlm::TLM_WRITE_COMMAND) {
-            if (len == sizeof(uint32_t) && (offset % sizeof(uint32_t)) == 0) {
-                uint32_t value = 0;
-                std::memcpy(&value, data, sizeof(value));
-                write32(static_cast<uint32_t>(offset), value);
-            } else {
-                std::memcpy(&m_regs[offset], data, len);
+            for (unsigned int i = 0; i < len;) {
+                const auto address = static_cast<uint32_t>(offset + i);
+                const unsigned int lane = address % 4;
+                const auto bytes = std::min(4 - lane, len - i);
+                uint32_t value = 0, mask = 0;
+                for (unsigned int j = 0; j < bytes; ++j) {
+                    const unsigned int shift = 8 * (lane + j);
+                    value |= uint32_t(data[i + j]) << shift;
+                    mask |= 0xffu << shift;
+                }
+                write32(address - lane, value, mask);
+                i += bytes;
             }
         } else {
             trans.set_response_status(tlm::TLM_COMMAND_ERROR_RESPONSE);
@@ -230,6 +466,10 @@ public:
     cci::cci_param<uint32_t> p_monitor_count;
     cci::cci_param<uint32_t> p_data_values_per_monitor;
     cci::cci_param<uint32_t> p_data_width_bits;
+    cci::cci_param<bool> p_packed;
+    cci::cci_param<uint32_t> p_source_seed;
+    cci::cci_param<std::vector<uint32_t>> p_sample_words;
+    cci::cci_param<uint32_t> p_clock_period_ns;
     cci::cci_param<bool> p_dma_supported;
     cci::cci_param<bool> p_periodic_timer_supported;
     cci::cci_param<uint32_t> p_mode_registers;
@@ -242,12 +482,19 @@ public:
     tlm_utils::simple_target_socket<host_smcf_mgi, DEFAULT_TLM_BUSWIDTH>
         target_socket;
 
+    tlm_utils::simple_initiator_socket_optional<host_smcf_mgi, DEFAULT_TLM_BUSWIDTH> dma;
+    InitiatorSignalSocket<bool> irq;
+
     explicit host_smcf_mgi(sc_core::sc_module_name name)
         : sc_core::sc_module(name)
         , p_group_id("group_id", 0)
         , p_monitor_count("monitor_count", 1)
         , p_data_values_per_monitor("data_values_per_monitor", 12)
         , p_data_width_bits("data_width_bits", 32)
+        , p_packed("packed", false)
+        , p_source_seed("source_seed", 1)
+        , p_sample_words("sample_words", std::vector<uint32_t>{})
+        , p_clock_period_ns("clock_period_ns", 8)
         , p_dma_supported("dma_supported", true)
         , p_periodic_timer_supported("periodic_timer_supported", true)
         , p_mode_registers("mode_registers", 1)
@@ -258,7 +505,12 @@ public:
         , p_trace("trace", false)
         , p_trace_limit("trace_limit", 64)
         , target_socket("target_socket")
+        , dma("dma")
+        , irq("irq")
     {
+        SC_THREAD(sample_thread);
+        SC_METHOD(drive_irq);
+        sensitive << m_irq_changed;
         reset_registers();
         target_socket.register_b_transport(this, &host_smcf_mgi::b_transport);
         target_socket.register_transport_dbg(this,
@@ -267,6 +519,8 @@ public:
 
     void before_end_of_elaboration() override
     {
+        if (p_clock_period_ns.get_value() == 0)
+            SC_REPORT_FATAL(name(), "clock_period_ns must be positive");
         reset_registers();
     }
 
