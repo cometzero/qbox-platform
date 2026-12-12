@@ -765,8 +765,8 @@ yet emit `FWU: Updating`, `FIP_B`, or Trial State after that reset. Do not use
 the second Regular State result as evidence of capsule application or rollback
 persistence.
 
-The full-system RSE instance uses single-thread TCG; SI CL0, SI CL1 and AP
-use multi-thread TCG. All four QEMU instances use
+The Lua defaults use single-thread TCG for RSE and multi-thread TCG for
+SI CL0, SI CL1 and AP. All four QEMU instances use
 `multithread-freerunning` synchronization with the `quantum_keeper` time-sync
 strategy to avoid global-quantum rendezvous between independently scheduled
 domains. QBox completes managed start-in-reset release on the target vCPU and
@@ -774,6 +774,13 @@ does not start a reset-held CPU's quantum keeper. This prevents an idle
 reset-held timehandler from owning a global SystemC suspend request. TF-A
 releases the AP secondary CPUs sequentially, while CL1 Zephyr's reset voting
 lock may select any released physical MPID as logical CPU 0.
+
+The v2.3 Baremetal Yocto launcher keeps AP TCG in `MULTI` mode for
+both full boots and `--uboot-only`. Explicit AP scheduling settings
+still take precedence. When coroutine TCG is selected, dispatch accounts
+for time spent executing after reset release. With icount enabled, TLM
+memory callbacks use the quantum keeper's local delay during page-table
+walks.
 
 Apollo QVP idle policy keeps the 125 MHz timer counters unchanged. Linux uses
 tickless idle and a 100 Hz scheduling tick (10 ms while a tick is required).
