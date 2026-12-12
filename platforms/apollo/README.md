@@ -1273,6 +1273,15 @@ outside the two adjacent regions programmed by BL2. A request there still
 reaches the SMD APU. SYSCTRL and SMD fault reports identify the endpoint in
 their respective NI FMUs. A system reset clears all seven host banks.
 
+With host memory DMI enabled, the direct AP Peripheral gate can map shared
+SRAM into QEMU. This port has a fixed APUID and uses only Secure and
+Non-secure accesses. The APU must be enabled and every 4 KiB page in the
+downstream grant must permit reads and writes in both security states.
+Otherwise the gate keeps per-transaction checks. Debug traffic always
+uses those checks. Configuration writes and reset revoke grants on the
+next SystemC delta. The gate also forwards downstream invalidations.
+The ATU ports and GIC gate keep DMI disabled.
+
 ## Timer Topology
 
 Apollo QBox keeps CPU-local and platform REFCLK timers on separate model

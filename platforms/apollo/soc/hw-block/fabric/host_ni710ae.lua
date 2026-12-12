@@ -107,6 +107,8 @@ function ni.connect(ctx, platform)
     -- Direct AP accesses reach the peripheral NI first. Traffic targeting
     -- an AP ATU window subsequently enters the SMD fabric at the AP port.
     local ap = gated_view(platform, "ni_ap_direct", 0, peripheral, "ap_router")
+    -- The direct Cortex-A720AE port has a fixed APUID and only Secure/Non-secure PAS.
+    platform.ni_ap_direct_peripherals.dual_pas_dmi = ctx.options.host_memory_dmi
     for i = 0, ctx.options.AP_NUM_CPUS - 1 do
         local cpu = platform["ap_cpu_" .. i]
         if cpu then cpu.mem.bind = ap end

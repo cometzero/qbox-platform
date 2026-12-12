@@ -11,6 +11,7 @@
 #include <iostream>
 #include <limits>
 #include <mutex>
+#include <set>
 #include "ni710ae_cfg2.h"
 #include "ni710ae_policy.h"
 #include <vector>
@@ -91,6 +92,7 @@ class host_ni710ae_nci : public sc_core::sc_module, public ni710ae_policy
     uint32_t m_last_denied_requester = 0;
     ni710ae_cfg2 m_cfg2;
     mutable std::mutex m_cfg2_mutex;
+    std::set<tlm::tlm_bw_direct_mem_if*> m_cfg2_dmi_clients;
     bool m_dmi_invalidation_pending = false;
     sc_core::sc_event m_dmi_invalidation_event;
     gs::runonsysc m_fault_run_on_sysc;
@@ -239,6 +241,13 @@ class host_ni710ae_nci : public sc_core::sc_module, public ni710ae_policy
     void invalidate_protected_dmi()
     {
         m_dmi_invalidation_pending = false;
+        std::set<tlm::tlm_bw_direct_mem_if*> clients;
+        {
+            std::lock_guard<std::mutex> lock(m_cfg2_mutex);
+            clients.swap(m_cfg2_dmi_clients);
+        }
+        for (auto* client : clients)
+            client->invalidate_direct_mem_ptr(0, UINT64_MAX);
         if (protected_target_socket.size() != 0) {
             protected_target_socket->invalidate_direct_mem_ptr(
                 0, std::numeric_limits<uint64_t>::max());
@@ -530,6 +539,8 @@ class host_ni710ae_nci : public sc_core::sc_module, public ni710ae_policy
             } else if (trans.is_write()) {
                 std::memcpy(&value, data, sizeof(value));
                 ok = m_cfg2.write(offset, value);
+                if (ok && !m_cfg2_dmi_clients.empty())
+                    schedule_protected_dmi_invalidation();
             } else {
                 trans.set_response_status(tlm::TLM_COMMAND_ERROR_RESPONSE);
                 return false;
@@ -614,6 +625,28 @@ public:
     {
         std::lock_guard<std::mutex> lock(m_cfg2_mutex);
         return m_cfg2.has_apu(base);
+    }
+
+    bool grant_dmi(uint32_t base, int requester, const tlm::tlm_dmi& dmi,
+                   tlm::tlm_bw_direct_mem_if& client) override
+    {
+        std::lock_guard<std::mutex> lock(m_cfg2_mutex);
+        if (!(m_cfg2.control(base) & APU_CTLR_ENABLE) || m_dmi_invalidation_pending)
+            return false;
+
+        // A QEMU RAM mapping serves both directions and both Secure and Non-secure accesses.
+        constexpr unsigned required = APU_S_READ | APU_NS_READ | APU_S_WRITE | APU_NS_WRITE;
+        for (auto page = dmi.get_start_address() >> 12; page <= (dmi.get_end_address() >> 12); ++page) {
+            if (m_cfg2.permissions(base, page << 12, requester) != required)
+                return false;
+        }
+        if (p_trace && m_trace_count < p_trace_limit) {
+            ++m_trace_count;
+            std::cerr << name() << " DMI requester=" << requester << " range=0x" << std::hex
+                      << dmi.get_start_address() << "-0x" << dmi.get_end_address() << std::dec << std::endl;
+        }
+        m_cfg2_dmi_clients.insert(&client);
+        return true;
     }
 
     bool permits(uint32_t base, int requester, int secure, tlm::tlm_generic_payload& trans) override

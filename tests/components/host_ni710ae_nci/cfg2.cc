@@ -25,6 +25,11 @@ struct bench : sc_core::sc_module
     zena_ni710ae_fmu fmu{"fmu"};
     port master{"master"}, ras{"ras"};
     tlm_utils::simple_target_socket<bench, DEFAULT_TLM_BUSWIDTH> ram{"ram"};
+    host_ni710ae_apu_gate fixed{"fixed"};
+    port cpu{"cpu"};
+    tlm_utils::simple_target_socket<bench, DEFAULT_TLM_BUSWIDTH> memory{"memory"};
+    std::array<unsigned char, 8192> bytes{};
+    unsigned invalidations = 0;
     unsigned forwarded = 0;
 
     explicit bench(sc_core::sc_module_name name) : sc_core::sc_module(name)
@@ -39,9 +44,28 @@ struct bench : sc_core::sc_module
         gate.initiator_socket.bind(ram);
         ram.register_b_transport(this, &bench::receive);
         ram.register_transport_dbg(this, &bench::debug);
+        fixed.p_nci = "nci_3";
+        fixed.p_apu_offset = 0x1d000u;
+        fixed.p_apuid = 0;
+        fixed.p_dual_pas_dmi = true;
+        cpu.bind(fixed.target_socket);
+        fixed.initiator_socket.bind(memory);
+        memory.register_get_direct_mem_ptr(this, &bench::get_dmi);
+        cpu.register_invalidate_direct_mem_ptr(this, &bench::invalidate);
         nci[3].fmu_error_socket.bind(fmu.error_socket);
         ras.bind(fmu.target_socket);
     }
+
+    bool get_dmi(tlm::tlm_generic_payload& tx, tlm::tlm_dmi& dmi)
+    {
+        dmi.set_start_address(tx.get_address());
+        dmi.set_end_address(tx.get_address() + bytes.size() - 1);
+        dmi.set_dmi_ptr(bytes.data());
+        dmi.allow_read_write();
+        return true;
+    }
+
+    void invalidate(sc_dt::uint64, sc_dt::uint64) { ++invalidations; }
 
     void receive(tlm::tlm_generic_payload& tx, sc_core::sc_time&)
     {
@@ -208,6 +232,38 @@ struct bench : sc_core::sc_module
         nci[3].reset_model();
         EXPECT_EQ(access(cfg, rd, a + 0xff8), 8u);
         EXPECT_EQ(access(master, rd, address + 3 * 4096), 0xa5a5a5a5u);
+
+        sc_core::sc_start(1, sc_core::SC_NS); // Drain the preceding reset invalidation.
+        probe.set_command(rd);
+        probe.set_address(address);
+        gs::QemuMemTxSpaceTlmExtension space;
+        probe.set_extension(&space);
+        auto grant = [&](pas domain) {
+            space.value = domain;
+            dmi.init();
+            return cpu->get_direct_mem_ptr(probe, dmi);
+        };
+        region(0, 0, 2, true, 1, 0x0f00);
+        EXPECT_FALSE(grant(pas::Secure)); // APU disabled
+        access(cfg, wr, a + 0xff8, 5);
+        EXPECT_FALSE(grant(pas::Realm));
+        EXPECT_FALSE(grant(pas::Root));
+        EXPECT_TRUE(grant(pas::Secure));
+        EXPECT_EQ(dmi.get_dmi_ptr(), bytes.data());
+        memory->invalidate_direct_mem_ptr(address, address + 4095);
+        EXPECT_EQ(invalidations, 1u);
+        EXPECT_TRUE(grant(pas::NonSecure));
+        region(1, 1, 1, false, 1, 0x0a00); // Second page denies Non-secure.
+        sc_core::sc_start(1, sc_core::SC_NS);
+        EXPECT_EQ(invalidations, 2u);
+        EXPECT_FALSE(grant(pas::Secure));
+        access(cfg, wr, a + 32, 0);
+        EXPECT_TRUE(grant(pas::Secure));
+        nci[3].reset_model();
+        sc_core::sc_start(1, sc_core::SC_NS);
+        EXPECT_EQ(invalidations, 3u);
+        EXPECT_FALSE(grant(pas::Secure));
+        probe.clear_extension<gs::QemuMemTxSpaceTlmExtension>();
     }
 };
 }
