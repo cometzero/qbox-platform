@@ -1505,18 +1505,22 @@ It forwards `--rse-fast-boot-sram-dmi` to the RSE runner and sets
 `QBOX_RDASPEN_HOST_SRAM_SHARED_MEMORY=true` so host SI/AP SRAM regions use
 transferable shared-memory DMI instead of direct-file aliases.
 
-The default RSE boot-flash backend is `qemu-cfi-local`. One QEMU CFI01
+For v2.3 Baremetal the runner places `systemc-strata` on the RSE system
+router. BL2 uses DMA-350 for the SI, AP and RSE runtime images. The CPU-local
+flash is outside that DMA master's address space. Only the immutable shared
+RSE ROM gets a QEMU ROMD mapping. Writes still go through the TLM target.
+
+The legacy RSE boot-flash backend is `qemu-cfi-local`. One QEMU CFI01
 MemoryRegion is mapped into the Cortex-M55 CPU-private address space and
 exported through the existing TLM target socket, so local CPU and external
 initiators observe one CFI state and backing image. Apollo enables callback
 I/O mode and deferred dirty-sector writeback; periodic, reset, migration, and
-shutdown boundaries flush the backing image. Use the SystemC Strata backend
-only for explicit comparison or rollback:
+shutdown boundaries flush the backing image.
 
-```bash
-python3 scripts/run/run_qbox_apollo_fvp_full.py \
-  --rse-flash-backend systemc-strata
-```
+With persistent v2.3 Baremetal state, the Yocto runner keeps LCM writes in
+`rse-flash-image.img.runtime-otp` beside the flash. Keep the state directory
+together when copying it. TF-M needs the matching rollback counters to reuse
+protected EFI variables. The provisioning cache stays unchanged.
 
 Use the persistent-state reset option for a fresh PS/ITS state and bounded
 U-Boot FWU Regular-State check:
