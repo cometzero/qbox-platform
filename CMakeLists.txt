@@ -239,6 +239,7 @@ set(QBOX_APOLLO_REQUIRED_TARGETS
     global_peripheral_initiator
     cpu_arm_cortexA720AE
     cpu_arm_cortexR82
+    arm_system_counter
     arm_gicv3
     arm_gicv3_its
     qemu_gpex
