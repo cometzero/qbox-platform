@@ -797,7 +797,9 @@ These are functional power-state transitions, not physical power, cache
 isolation or timing parity. Full SYS0 suspend and SI cluster powerdown remain
 outside this qualification. See the workspace `doc/qbox-psci-idle.md` for
 per-image runtime evidence and remaining qualification status.
-SI CL1 also uses tickless operation with 100 ticks per second. SI CL0 programs
+SI CL1 stays tickless. Its board default is 100 ticks per second. The QVP
+gPTP overlay selects 25 MHz for software timestamps on the 125 MHz counter.
+SI CL0 programs
 one-shot alarm deadlines; its QVP firmware checks pending events with
 interrupts masked before WFI. QVP disables SCMI Performance Fast Channels,
 removing the 40 ms poll. Linux uses ordinary SCMI messages and MHU response
