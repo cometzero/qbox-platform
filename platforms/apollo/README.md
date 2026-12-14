@@ -940,6 +940,14 @@ QVP routing contract; their physical CSSFAULT pin assignment is not verified.
 
 ## GIC-720AE and MHU-320AE functional AE support
 
+In full-system Cfg2, AP GICT fault and error outputs reach SI CL0 INTIDs
+348 and 349. The AP GIC FMU at `0x20000D2500000` reports through System
+FMU bank 1 records 77 (ERI) and 78 (CRI). The Linux direct profile omits
+these SI routes. CMN SRA summaries use bank 1. The R82AE external RAS
+pages for CL0 and CL1 use bank 3, with shared complex records and private
+core records. PFG delays model event ordering only.
+
+
 The GIC multiview component implements SPI and SGI/PPI error containment,
 view/group recovery, and functional FCTLR scrub completion. AP management
 View0 (`0x20000000`) and execution View1 (`0x20800000`) both pass through
