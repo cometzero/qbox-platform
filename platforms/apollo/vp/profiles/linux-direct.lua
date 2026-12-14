@@ -48,6 +48,7 @@ return function(ctx)
     for _, name in ipairs({
         "ap_reset_gpio", "ap_cold_reset_fanout", "apollo_system_reset_fanout",
         "ap_bl2_reset_loader", "host_ap_flash", "ap_ns_watchdog_ws1_fanout",
+        "ap_gic_fmu",
     }) do
         platform[name] = nil
     end
@@ -55,6 +56,9 @@ return function(ctx)
         platform["ap_cl"..cluster.."_ni710ae_fmu"] = nil
         platform["ap_sbist_cluster"..cluster] = nil
     end
+    platform.ap_gic_multiview.ras_fault = nil
+    platform.ap_gic_multiview.ras_error = nil
+    platform.ap_gic_multiview.fmu_error_socket = nil
     platform.ap_watchdog_0.ws1 = {bind = "&ap_gic.spi_in_51"}
     platform.ap_secure_wdog.ws1 = nil
     platform.ap_secure_console_file.write_file = options.primary_console_log..".secure"

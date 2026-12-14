@@ -109,6 +109,7 @@ return function(options)
             targets[#targets + 1] = "&host_ni710ae_" .. ni .. ".reset"
         end
         if options.enable_ap_cpus then
+            targets[#targets + 1] = "&ap_gic_fmu.reset_in"
             for cluster = 0, 3 do
                 targets[#targets + 1] = "&ap_cl" .. cluster .. "_ni710ae_fmu.reset_in"
             end

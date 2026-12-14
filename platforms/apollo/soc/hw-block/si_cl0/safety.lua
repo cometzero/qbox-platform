@@ -72,7 +72,7 @@ function module.create(ctx, _runtime)
             bank_count = SI_CL0_FMU_BANK_COUNT;
             record_count = SI_CL0_FMU_RECORD_COUNT;
             critical_records = "0:0,0:2,0:4,0:6," ..
-                "1:3,1:18,1:33,1:48,1:68,1:167," ..
+                "1:3,1:18,1:33,1:48,1:68,1:78,1:167," ..
                 "4:0,4:2,4:4,4:6,4:8,4:10,4:12,4:14,4:16,4:18,4:204";
             fault_input_enabled = true;
             fault_input_record = 0;
