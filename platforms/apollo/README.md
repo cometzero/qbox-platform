@@ -801,9 +801,9 @@ SI CL1 stays tickless. Its board default is 100 ticks per second. The QVP
 gPTP overlay selects 25 MHz for software timestamps on the 125 MHz counter.
 SI CL0 programs
 one-shot alarm deadlines; its QVP firmware checks pending events with
-interrupts masked before WFI. QVP disables SCMI Performance Fast Channels,
-removing the 40 ms poll. Linux uses ordinary SCMI messages and MHU response
-interrupts for frequency changes, without the fast-switch capability.
+interrupts masked before WFI. The Apollo QVP Yocto recipe enables SCMI
+Performance Fast Channels. Linux reads and writes levels in shared memory.
+SI CL0 polls every 40 ms. Other SCMI messages still use MHU response IRQs.
 The MHU driver's active-transfer TX acknowledgment polling is unchanged.
 RSE WFI ignores a sticky M-profile event register while WFE still consumes it
 and wakes for events. These changes reduce idle execution and synchronization
@@ -981,7 +981,7 @@ checks masked channel 31 and drains unregistered channel 33. Handler entries,
 callbacks and accepted payloads are counted separately, with bounded timeout
 and cleanup. AP software masks the FCE response IRQ and polls the MBX;
 the Linux mailbox driver retains its doorbell interface. Hardware FCE is
-independent of `SCMI_PERF_FAST_CHANNELS`, which remains disabled.
+independent of SCMI Performance Fast Channels.
 AP software accesses PBX `0x40020000` and MBX `0x40050000`; firmware-configured
 ATU regions translate these to the system addresses used by the Lua endpoints.
 
