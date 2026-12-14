@@ -52,8 +52,17 @@ local reset = {}
         end
         reset_targets = reset_targets:gsub(";$", "")
 
+        -- Stop monitor sampling before resetting the SI interrupt controllers.
+        local monitors = {}
+        reset_targets = reset_targets:gsub("(&si_cl0_smcf_[%w_]+%.reset_in);?", function(target)
+            monitors[#monitors + 1] = target
+            return ""
+        end)
+        assert(#monitors == 5, "SI reset requires the SMD and four cluster MGIs")
+
         local ordered_targets = {
             table.concat(ppu_resets, ";");
+            table.concat(monitors, ";");
             -- Drop retained SystemC UART IRQ levels before resetting their GICs.
             "&si_cl0_uart.reset";
             "&si_cl1_uart.reset";

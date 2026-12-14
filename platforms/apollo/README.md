@@ -109,6 +109,10 @@ The SMD SMCF MGI and the four AP-cluster MGIs each sample twelve unsigned
 profile. QVP generates reproducible raw monitor inputs from `source_seed` or
 accepts three packed 32-bit words through the `sample_words` CCI parameter.
 The model schedules samples against a fixed 125 MHz reference clock.
+On system reset the five MGIs stop sampling, mask and clear pending
+interrupts, and invalidate incomplete DMA frames before the SI GIC reset
+request. Completed DMA writes remain in SRAM. AP-only reset leaves these
+SI-owned monitors running.
 
 | Monitor | DMA route to SMD SRAM | SI CL0 interrupt ID |
 | --- | --- | --- |

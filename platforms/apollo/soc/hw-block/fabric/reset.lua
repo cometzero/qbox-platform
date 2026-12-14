@@ -125,6 +125,10 @@ return function(options)
         }) do
             targets[#targets + 1] = "&si_cl0_" .. device .. "_fmu.reset_in"
         end
+        targets[#targets + 1] = "&si_cl0_smcf_smd_mgi.reset_in"
+        for cluster = 0, 3 do
+            targets[#targets + 1] = "&si_cl0_smcf_ap_cluster_mgi_" .. cluster .. ".reset_in"
+        end
         targets[#targets + 1] = "&si_r82ae_ras.reset_in"
         targets[#targets + 1] = "&si_cl0_cmn_cyprus.reset_in"
         targets[#targets + 1] = "&si_cl0_fmu.reset_in"
