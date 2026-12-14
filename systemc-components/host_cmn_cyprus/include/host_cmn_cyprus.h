@@ -13,9 +13,12 @@
 
 #include <cci_configuration>
 #include <module_factory_registery.h>
+#include <ports/target-signal-socket.h>
 #include <systemc>
 #include <tlm>
+#include <tlm-extensions/request-context.h>
 #include <tlm_sockets_buswidth.h>
+#include <tlm_utils/simple_initiator_socket.h>
 #include <tlm_utils/simple_target_socket.h>
 
 class host_cmn_cyprus : public sc_core::sc_module
@@ -225,6 +228,153 @@ class host_cmn_cyprus : public sc_core::sc_module
         return value;
     }
 
+    // Cfg2 HN-S and HN-I report to SRA3 and SRA6 respectively.
+    static constexpr uint32_t VALID = 1u << 30;
+    static constexpr uint32_t UE = 1u << 29;
+    static constexpr uint32_t ER = 1u << 28;
+    static constexpr uint32_t OVERFLOW = 1u << 27;
+    static constexpr uint32_t CE = 1u << 24;
+    static constexpr uint32_t DE = 1u << 23;
+    static constexpr uint32_t ERI = 1u << 2;
+    static constexpr uint32_t FHI = 1u << 3;
+    struct ras_bank {
+        uint32_t control = 0, status = 0, count = 0;
+        uint32_t pfg_control = 0, countdown = 0;
+    };
+    struct ras_node {
+        bool hns;
+        uint16_t ldid;
+        ras_bank bank[2] {};
+        uint32_t summary = 0;
+    };
+    std::unordered_map<uint64_t, ras_node> m_ras;
+    std::array<bool, 4> m_fault_levels {};
+
+    void update_faults()
+    {
+        // System FMU 1 records 60..63: ERRS, FAULTS, ERRNS, FAULTNS.
+        std::array<bool, 4> levels {};
+        for (const auto& entry : m_ras) {
+            for (unsigned ns = 0; ns < 2; ++ns) {
+                const auto& bank = entry.second.bank[ns];
+                if (!(bank.status & VALID)) continue;
+                levels[2 * ns] |= (bank.status & UE) && (bank.control & ERI);
+                levels[2 * ns + 1] |= (bank.control & FHI) != 0;
+            }
+        }
+        for (unsigned i = 0; i < levels.size(); ++i) {
+            if (m_fault_levels[i] == levels[i] || !fault_socket.size()) continue;
+            uint32_t value = levels[i];
+            tlm::tlm_generic_payload tx;
+            tx.set_command(tlm::TLM_WRITE_COMMAND);
+            tx.set_address(0x10000 + (60 + i) * 0x40);
+            tx.set_data_ptr(reinterpret_cast<unsigned char*>(&value));
+            tx.set_data_length(sizeof(value));
+            tx.set_streaming_width(sizeof(value));
+            sc_core::sc_time delay = sc_core::SC_ZERO_TIME;
+            fault_socket->b_transport(tx, delay);
+            if (tx.is_response_error())
+                SC_REPORT_ERROR(name(), "System FMU rejected CMN fault input");
+            m_fault_levels[i] = levels[i];
+        }
+    }
+
+    uint64_t sra_access(unsigned reg, uint32_t clear)
+    {
+        uint64_t group = 0;
+        for (auto& entry : m_ras) {
+            auto& node = entry.second;
+            const unsigned base = node.hns ? 0x7000 : 0xa000;
+            if (reg == base + node.ldid * 0x40 + 0x10) {
+                node.summary &= ~clear;
+                return node.summary;
+            }
+            if (reg == base + 0xe00 && (node.summary & VALID))
+                group |= 1ull << node.ldid;
+        }
+        return group;
+    }
+
+    static void inject(ras_node& node, ras_bank& bank)
+    {
+        const uint32_t pfg = bank.pfg_control;
+        if (!(pfg & (1u << 31)) || !(bank.control & 1)) return;
+        uint32_t status = VALID;
+        if (pfg & (1u << 2)) {
+            status |= UE | (1u << 20); // UEU
+        } else if (pfg & (1u << 5)) {
+            status |= DE;
+        } else if ((pfg & (1u << 6)) && node.hns) {
+            status |= CE;
+            ++bank.count;
+        } else {
+            return;
+        }
+        if (pfg & (1u << 9)) status |= ER;
+        if (bank.status & VALID) status |= OVERFLOW;
+        bank.status |= status;
+        node.summary |= VALID;
+        if ((status & UE) && (bank.control & ERI)) node.summary |= 1u << 29;
+        if (bank.control & FHI) node.summary |= 1u << 24;
+    }
+
+    uint64_t ras_access(ras_node& node, unsigned reg, uint32_t mask, uint32_t value)
+    {
+        if (reg == 0xee00)
+            return ((node.bank[0].status & VALID) ? 1 : 0) |
+                   ((node.bank[1].status & VALID) ? 2 : 0);
+
+        auto& bank = node.bank[(reg >> 6) & 1];
+        const uint32_t features = node.hns ? 0x30001e65 : 0x30001e25;
+        switch (reg & ~0x40u) {
+        case 0xe000: return node.hns ? 0x5200008012c9a2ull : 0x120000801201a2ull;
+        case 0xe008:
+            bank.control = (bank.control & ~mask) | (value & 0x50d);
+            return bank.control;
+        case 0xe010:
+            bank.status &= ~value;
+            return bank.status;
+        case 0xe020: return uint64_t(bank.count) << 32;
+        case 0xe800: return features;
+        case 0xe808:
+            bank.pfg_control = (bank.pfg_control & ~mask) |
+                               (value & (features | (1u << 31)));
+            // Cfg2 generates the pseudo-fault on the arming write.
+            if (value & (1u << 31)) inject(node, bank);
+            return bank.pfg_control;
+        case 0xe810:
+            bank.countdown = (bank.countdown & ~mask) | value;
+            return bank.countdown;
+        default: return 0;
+        }
+    }
+
+    bool handle_ras(tlm::tlm_generic_payload& tx, uint64_t offset, unsigned len)
+    {
+        const unsigned reg = (offset & 0xffff) & ~7u;
+        const bool sra = offset >= 0x7000 && offset < 0xc000;
+        if (!sra && (reg < 0xe000 || reg > 0xee00)) return false;
+        auto it = m_ras.find(offset & ~(NODE_STRIDE - 1));
+        if (!sra && it == m_ras.end()) return false;
+
+        const auto* ctx = tx.get_extension<RequestContextTlmExtension>();
+        const bool ns = ctx && ctx->get_context().secure_valid && !ctx->get_context().secure;
+        const unsigned shift = (offset & 7) * 8;
+        uint64_t data = 0;
+        if (!ns || (!sra && (reg & 0x40))) {
+            const uint64_t mask = tx.is_write() ? (~0ull >> (64 - len * 8)) << shift : 0;
+            if (tx.is_write()) std::memcpy(&data, tx.get_data_ptr(), len);
+            data <<= shift;
+            data = sra ? sra_access(reg, data) : ras_access(it->second, reg, mask, data);
+            if (!sra && tx.is_write()) update_faults();
+        }
+        if (tx.is_read()) {
+            data >>= shift;
+            std::memcpy(tx.get_data_ptr(), &data, len);
+        }
+        return true;
+    }
+
     std::unordered_map<uint64_t, uint8_t> m_regs;
     unsigned int m_trace_count = 0;
 
@@ -288,6 +438,9 @@ class host_cmn_cyprus : public sc_core::sc_module
         seed64(base, node_info(spec.type, spec.node_id, spec.logical_id));
         seed64(base + NODE_CHILD_INFO, 0);
 
+        if (spec.type == NODE_TYPE_HN_S || spec.type == NODE_TYPE_HN_I)
+            m_ras.emplace(base, ras_node {spec.type == NODE_TYPE_HN_S, spec.logical_id});
+
         if (spec.type == NODE_TYPE_HN_S) {
             seed64(base + HNS_UNIT_INFO0, 0);
             seed64(base + HNS_UNIT_INFO1, 0);
@@ -305,6 +458,8 @@ class host_cmn_cyprus : public sc_core::sc_module
     void seed_registers()
     {
         m_regs.clear();
+        m_ras.clear();
+        update_faults();
         m_trace_count = 0;
 
         seed64(CFGM_BASE, node_info(NODE_TYPE_CFG, 0, 0));
@@ -360,16 +515,28 @@ class host_cmn_cyprus : public sc_core::sc_module
             return false;
         }
 
-        if (trans.get_command() == tlm::TLM_READ_COMMAND) {
-            const uint64_t value = load_le(offset, len);
-            std::memcpy(data, &value, len);
-        } else if (trans.get_command() == tlm::TLM_WRITE_COMMAND) {
-            uint64_t value = 0;
-            std::memcpy(&value, data, len);
-            store_le(offset, value, len);
-        } else {
+        if (!trans.is_read() && !trans.is_write()) {
             trans.set_response_status(tlm::TLM_COMMAND_ERROR_RESPONSE);
             return false;
+        }
+        if (trans.get_byte_enable_ptr()) {
+            trans.set_response_status(tlm::TLM_BYTE_ENABLE_ERROR_RESPONSE);
+            return false;
+        }
+        if (trans.get_streaming_width() < len || offset % len) {
+            trans.set_response_status(tlm::TLM_BURST_ERROR_RESPONSE);
+            return false;
+        }
+
+        if (!handle_ras(trans, offset, len)) {
+            if (trans.is_read()) {
+                const uint64_t value = load_le(offset, len);
+                std::memcpy(data, &value, len);
+            } else {
+                uint64_t value = 0;
+                std::memcpy(&value, data, len);
+                store_le(offset, value, len);
+            }
         }
 
         trace_access(trans, offset, len, debug);
@@ -407,6 +574,9 @@ public:
     cci::cci_param<unsigned int> p_trace_limit;
     tlm_utils::simple_target_socket<host_cmn_cyprus, DEFAULT_TLM_BUSWIDTH>
         target_socket;
+    tlm_utils::simple_initiator_socket_optional<host_cmn_cyprus, DEFAULT_TLM_BUSWIDTH>
+        fault_socket;
+    TargetSignalSocket<bool> reset_in;
 
     explicit host_cmn_cyprus(sc_core::sc_module_name name)
         : sc_core::sc_module(name)
@@ -416,8 +586,13 @@ public:
         , p_trace("trace", false)
         , p_trace_limit("trace_limit", 128)
         , target_socket("target_socket")
+        , fault_socket("fault_socket")
+        , reset_in("reset_in")
     {
         seed_registers();
+        reset_in.register_value_changed_cb([this](bool asserted) {
+            if (asserted) seed_registers();
+        });
         target_socket.register_b_transport(this, &host_cmn_cyprus::b_transport);
         target_socket.register_transport_dbg(this,
                                              &host_cmn_cyprus::transport_dbg);

@@ -136,6 +136,7 @@ function module.create(ctx, runtime)
         platform.si_cl0_cmn_cyprus = {
             moduletype = "host_cmn_cyprus";
             revision = 3;
+            fault_socket = {bind = "&si_cl0_fmu.device_fault_socket"};
             trace = si_cmn_trace;
             trace_limit = si_cmn_trace_limit;
             target_socket = {
