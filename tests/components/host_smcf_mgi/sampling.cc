@@ -16,6 +16,7 @@ constexpr uint32_t write_irq = 1u << 8;
 struct sampling_bench : sc_core::sc_module
 {
     host_smcf_mgi mgi{"mgi"};
+    InitiatorSignalSocket<bool> reset{"reset"};
     tlm_utils::simple_initiator_socket<sampling_bench, DEFAULT_TLM_BUSWIDTH> cpu{"cpu"};
     tlm_utils::simple_target_socket<sampling_bench, DEFAULT_TLM_BUSWIDTH> ram{"ram"};
     TargetSignalSocket<bool> irq{"irq"};
@@ -27,6 +28,7 @@ struct sampling_bench : sc_core::sc_module
     explicit sampling_bench(sc_core::sc_module_name name) : sc_core::sc_module(name)
     {
         cpu.bind(mgi.target_socket);
+        reset.bind(mgi.reset_in);
         mgi.dma.bind(ram);
         mgi.irq.bind(irq);
         mgi.p_data_width_bits = 8;
@@ -138,6 +140,23 @@ TEST(SmcfSampling, ProgrammedDmaIrqAndCountPublication)
     run(26);
     EXPECT_NE(first[2], tb.buffer[2]);
     EXPECT_EQ(tb.buffer[0], tb.buffer[1]);
+
+    tb.write(0x110, ~write_irq);
+    tb.write(0x038, 1);
+    tb.write(0x030, 1);
+    run(13); // Reset while a DMA transfer is in progress and the old IRQ is high.
+    EXPECT_TRUE(tb.level);
+    EXPECT_EQ(tb.buffer[1], 0u);
+    const auto count = tb.writes.size();
+    tb.reset->write(true);
+    run(1);
+    tb.reset->write(false);
+    run(60);
+    EXPECT_FALSE(tb.level);
+    EXPECT_EQ(tb.read(0x030), 0u);
+    EXPECT_EQ(tb.read(0x100), 0u);
+    EXPECT_EQ(tb.writes.size(), count);
+    EXPECT_EQ(tb.buffer[1], 0u);
 }
 
 int sc_main(int argc, char* argv[])

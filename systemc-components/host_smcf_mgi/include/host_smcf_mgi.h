@@ -18,6 +18,7 @@
 #include <cci_configuration>
 #include <module_factory_registery.h>
 #include <ports/initiator-signal-socket.h>
+#include <ports/target-signal-socket.h>
 #include <systemc>
 #include <tlm>
 #include <tlm_sockets_buswidth.h>
@@ -249,7 +250,7 @@ class host_smcf_mgi : public sc_core::sc_module
         return tx.is_response_ok();
     }
 
-    void take_sample()
+    void take_sample(uint64_t generation)
     {
         std::vector<uint32_t> frame;
         size_t end_id = 0;
@@ -258,6 +259,8 @@ class host_smcf_mgi : public sc_core::sc_module
         uint64_t address;
         {
             std::lock_guard<std::mutex> lock(m_mutex);
+            if (generation != m_generation)
+                return;
             const uint32_t valid = load32(MON_STAT);
             if (!valid) {
                 sample_error(1); // Sample on disabled monitor.
@@ -292,12 +295,19 @@ class host_smcf_mgi : public sc_core::sc_module
         // interrupted or incomplete transfer by comparing the two counts.
         bool complete = true;
         if (write) {
-            for (size_t i = 0; complete && i < frame.size(); ++i)
+            for (size_t i = 0; complete && i < frame.size(); ++i) {
                 complete = dma_word(address + 4 * i, frame[i]);
+                // A reset during the annotated DMA delay invalidates this frame.
+                std::lock_guard<std::mutex> lock(m_mutex);
+                if (generation != m_generation)
+                    return;
+            }
             if (complete && end_id)
                 complete = dma_word(address + 4 * end_id, id);
         }
         std::lock_guard<std::mutex> lock(m_mutex);
+        if (generation != m_generation)
+            return;
         if (!complete) {
             sample_error(0);
             return;
@@ -340,7 +350,7 @@ class host_smcf_mgi : public sc_core::sc_module
             }
             last_generation = generation;
             last_start = sc_core::sc_time_stamp();
-            take_sample();
+            take_sample(generation);
             std::lock_guard<std::mutex> lock(m_mutex);
             if (generation == m_generation && load32(SMP_CFG) != 1)
                 store32(SMP_EN, 0);
@@ -484,6 +494,7 @@ public:
 
     tlm_utils::simple_initiator_socket_optional<host_smcf_mgi, DEFAULT_TLM_BUSWIDTH> dma;
     InitiatorSignalSocket<bool> irq;
+    TargetSignalSocket<bool> reset_in{"reset_in"};
 
     explicit host_smcf_mgi(sc_core::sc_module_name name)
         : sc_core::sc_module(name)
@@ -512,6 +523,15 @@ public:
         SC_METHOD(drive_irq);
         sensitive << m_irq_changed;
         reset_registers();
+        reset_in.register_value_changed_cb([this](bool asserted) {
+            if (!asserted)
+                return;
+            std::lock_guard<std::mutex> lock(m_mutex);
+            ++m_generation;
+            reset_registers();
+            m_sampling_changed.notify(sc_core::SC_ZERO_TIME);
+            m_irq_changed.notify(sc_core::SC_ZERO_TIME);
+        });
         target_socket.register_b_transport(this, &host_smcf_mgi::b_transport);
         target_socket.register_transport_dbg(this,
                                              &host_smcf_mgi::transport_dbg);
