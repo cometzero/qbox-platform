@@ -121,6 +121,7 @@ if(BUILD_TESTING)
         apollo_linux_stub
         apollo_si_stub
         apollo_cpu_ras
+        r82ae_ras
         cc3xx
         dma350
         dma350_peripherals
@@ -278,6 +279,7 @@ set(QBOX_APOLLO_REQUIRED_TARGETS
     signal_fault_injector
     gic720ae_messreg
     apollo_cpu_ras
+    r82ae_ras
     apollo_sbist
     zena_fmu
     zena_device_fmu

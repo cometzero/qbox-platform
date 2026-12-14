@@ -125,6 +125,7 @@ return function(options)
         }) do
             targets[#targets + 1] = "&si_cl0_" .. device .. "_fmu.reset_in"
         end
+        targets[#targets + 1] = "&si_r82ae_ras.reset_in"
         targets[#targets + 1] = "&si_cl0_cmn_cyprus.reset_in"
         targets[#targets + 1] = "&si_cl0_fmu.reset_in"
         targets[#targets + 1] = "&si_cl0_qemu_inst.reset"

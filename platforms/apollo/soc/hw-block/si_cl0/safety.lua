@@ -41,6 +41,9 @@ local SI_CL0_PC3_CL0_MHU_FMU_BASE = 0x32330000
 local SI_CL0_CL0_PC3_MHU_FMU_BASE = 0x32320000
 local SI_CL0_DEVICE_FMU_SIZE = 0x00010000
 
+local dir = debug.getinfo(1, "S").source:sub(2):match("(.*/)") or "./"
+local define_r82ae_ras = dofile(dir .. "r82ae_ras.lua")
+
 local module = {}
 
 function module.create(ctx, _runtime)
@@ -73,8 +76,9 @@ function module.create(ctx, _runtime)
             record_count = SI_CL0_FMU_RECORD_COUNT;
             critical_records = "0:0,0:2,0:4,0:6," ..
                 "1:3,1:18,1:33,1:48,1:68,1:78,1:167," ..
+                "3:2,3:130," ..
                 "4:0,4:2,4:4,4:6,4:8,4:10,4:12,4:14,4:16,4:18,4:204";
-            corrected_records = "1:61,1:63";
+            corrected_records = "1:61,1:63,3:0,3:23,3:128,3:154,3:160,3:166,3:172";
             fault_input_enabled = true;
             fault_input_record = 0;
             fault_source = "si_cl0_ni710ae_primary_nci.apu_fault";
@@ -219,6 +223,7 @@ function module.create(ctx, _runtime)
                 "duplicate object: platform." .. ("si_cl0_ap_ras_cluster" .. cluster))
             platform["si_cl0_ap_ras_cluster" .. cluster] = ras
         end
+        define_r82ae_ras(platform)
     end
 
     function block.define_monitors(ctx, platform)
