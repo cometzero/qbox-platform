@@ -803,6 +803,9 @@ outside this qualification. See the workspace `doc/qbox-psci-idle.md` for
 per-image runtime evidence and remaining qualification status.
 SI CL1 stays tickless. Its board default is 100 ticks per second. The QVP
 gPTP overlay selects 25 MHz for software timestamps on the 125 MHz counter.
+The QVP overlay accepts up to 1 s of RPMsg peer delay for gPTP port
+selection. Sync and Announce run every 2 s, with Pdelay every 4 s.
+These settings do not establish clock accuracy.
 SI CL0 programs
 one-shot alarm deadlines; its QVP firmware checks pending events with
 interrupts masked before WFI. The Apollo QVP Yocto recipe enables SCMI
@@ -851,7 +854,7 @@ is generated with `PFDI_AP_INTERVAL_MS`; Zephyr consumes
 `PFDI_SI_CL1_PERIOD_MS` as `CONFIG_PFDI_MGMT_PERIOD_MS`. AP uses a periodic
 timerfd; SI1 waits that interval after each completed diagnostic/request.
 The SCP online report watchdogs are separate: AP retains 60 s, and SI1 uses
-25 s, preserving its previous 5 s / 600 ms deadline-to-period ratio.
+120 s to accommodate scheduling delays during concurrent CAM and gPTP traffic.
 OoR and boot deadlines are unchanged. These are QVP simulation settings;
 FVP diagnostic periods and metadata are unchanged. Longer intervals reduce
 periodic diagnostic traffic but also delay observation of faults. They do
