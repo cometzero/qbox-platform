@@ -1,5 +1,18 @@
 # QBox Apollo Platform
 
+## Zena CSS v2.3 Cfg2 guest device tree
+
+The four-core baremetal QVP images use `apollo-qvp.dtb`
+for Linux and TF-A HW_CONFIG. They inherit the FVP
+device set with QBox mailbox addresses, SMMU SPI 65 and a 1000 ms SCMI timeout.
+The second DRAM bank starts at `0x880000000` and spans 22 GiB. The default
+Linux command line limits total memory to 4064 MiB.
+
+The Saturn-V Lua entry still instantiates board peripherals. Linux tests
+requiring the extra GPIO, PCIe, I2C, SPI, audio, DMA or UART nodes need
+a custom device tree. FVP PMCG, CMN and MPAM descriptions alone
+do not establish support in the emulator.
+
 ## SoC, virtual platform and board composition
 
 `apollo-qvp-saturn-v.lua` is the canonical full-system entry. The previous
@@ -1417,6 +1430,8 @@ with SHA256
 Downloaded Fast Models 11.31.25 components/configuration exist; this gate is
 PASS while FVP PCIe/ITS qualification is `UNSUPPORTED`.
 
+Set `PCIE_PROFILE_DTB` to the archived PCIe-enabled profile DTB before replay.
+
 Prepare gate-bound A/B UKI disks with the shared endpoint-bound guest probe,
 then run both modes with the top-level helpers:
 
@@ -1425,7 +1440,7 @@ python3 scripts/test/prepare_qbox_apollo_pcie_irq_profile.py \
   --fvp-reference-gate \
     .omo/evidence/apollo-gic-its/final/F2/cycle2/integration-current/fvp-reference-gate-current.json \
   --base-disk build/tmp/deploy/images/apollo-qvp/nexios-bsp-initramfs-apollo-qvp.wic \
-  --base-dtb build/tmp/deploy/images/apollo-qvp/apollo-qvp-saturn-v.dtb \
+  --base-dtb "$PCIE_PROFILE_DTB" \
   --base-initramfs build/tmp/deploy/images/apollo-qvp/nexios-bsp-initramfs-apollo-qvp.cpio.gz \
   --output-dir build/qbox-apollo-qvp/pcie-irq-profile
 QBOX_APOLLO_NUM_CPUS=4 QBOX_APOLLO_PCIE_IRQ_TEST=true \
