@@ -45,7 +45,7 @@ def prepare(args):
         raise ValueError("input DTB must differ from generated linux.dtb")
     shutil.copyfile(source_dtb, dtb)
 
-    if args.bootargs and args.bootargs != command("fdtget", dtb, "/chosen", "bootargs"):
+    if args.bootargs and args.bootargs != command("fdtget", "-d", "", dtb, "/chosen", "bootargs"):
         command("fdtput", "-p", "-t", "s", dtb, "/chosen", "bootargs", args.bootargs)
     capacity = (dtb.stat().st_size + 256 + 7) & ~7
     if capacity > 0x200000:
