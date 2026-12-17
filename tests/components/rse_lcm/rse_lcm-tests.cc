@@ -167,6 +167,7 @@ TEST(RseLcmTest, OtpWritebackUpdatesImageFile)
     write32(dut, OTP_WINDOW, 0xa5a55a5au);
 
     EXPECT_EQ(read32(dut, OTP_WINDOW), 0xa5a55a5au);
+    write32(dut, OTP_WINDOW + 4, 0xfeed1234u);
     EXPECT_EQ(read_file32(otp_path), 0xa5a55a5au);
 }
 

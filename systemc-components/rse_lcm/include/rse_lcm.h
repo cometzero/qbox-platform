@@ -96,7 +96,7 @@ class rse_lcm : public sc_core::sc_module
         }
     }
 
-    void flush_otp_image()
+    void flush_otp_image(uint64_t field, unsigned int len)
     {
         if (!p_otp_writeback.get_value()) {
             return;
@@ -123,13 +123,19 @@ class rse_lcm : public sc_core::sc_module
             return;
         }
 
-        file.seekp(0, std::ios::beg);
+        // Preserve immediate persistence without rewriting 64 KiB per OTP word.
+        file.seekp(0, std::ios::end);
+        if (file.tellp() < stream_bytes) {
+            field = 0;
+            len = bytes;
+        }
+        file.seekp(field, std::ios::beg);
         if (!file) {
             std::cerr << name() << " unable to seek otp_image=" << path << std::endl;
             return;
         }
 
-        file.write(reinterpret_cast<const char*>(&m_regs[OTP_WINDOW]), stream_bytes);
+        file.write(reinterpret_cast<const char*>(&m_regs[OTP_WINDOW + field]), len);
         if (!file) {
             std::cerr << name() << " unable to write otp_image=" << path << std::endl;
         }
@@ -149,7 +155,7 @@ class rse_lcm : public sc_core::sc_module
             m_regs[offset + i] |= data[i];
         }
         update_lcs_from_otp_write(offset - OTP_WINDOW, len);
-        flush_otp_image();
+        flush_otp_image(offset - OTP_WINDOW, len);
         return true;
     }
 
