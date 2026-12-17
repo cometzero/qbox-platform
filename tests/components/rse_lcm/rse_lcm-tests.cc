@@ -198,6 +198,33 @@ TEST(RseLcmTest, RejectsOutOfRangeTransactions)
     EXPECT_EQ(trans.get_response_status(), tlm::TLM_ADDRESS_ERROR_RESPONSE);
 }
 
+TEST(RseLcmTest, ProvisioningBurnsKeyCountsAndTransitionsInOrder)
+{
+    auto broker = cci::cci_get_global_broker(cci::cci_originator("rse_lcm_test"));
+    broker.set_preset_cci_value("provision.lcs", cci::cci_value(0xcccc3c3cu));
+    broker.set_preset_cci_value("provision.tp_mode", cci::cci_value(0x33ccu));
+    rse_lcm dut("provision");
+    write32(dut, OTP_WINDOW + 0xe0, 0xffff);
+    EXPECT_EQ(read32(dut, TP_MODE), 0x111155aau);
+    write32(dut, OTP_WINDOW + 0xe8, 0x800);
+    EXPECT_EQ(read32(dut, LCS_VALUE), 0xcccc3c3cu);
+    write32(dut, SP_ENABLE, 0x5ec10e1e);
+    for (unsigned i = 0; i < 6; ++i)
+        write32(dut, OTP_WINDOW + 32 * i, 1);
+    write32(dut, OTP_WINDOW + 0xe4, 0xffffffff);
+    EXPECT_EQ(read32(dut, OTP_WINDOW + 0xe4), 0u);
+    write32(dut, OTP_WINDOW + 0xe8, 0x801);
+    EXPECT_EQ(read32(dut, LCS_VALUE), 0xcccc3c3cu);
+    write32(dut, OTP_WINDOW + 0xe8, 0x800);
+    EXPECT_EQ(read32(dut, LCS_VALUE), 0xdddd5a5au);
+    write32(dut, OTP_WINDOW + 0xec, 1);
+    EXPECT_EQ(read32(dut, LCS_VALUE), 0xdddd5a5au);
+    write32(dut, OTP_WINDOW + 0xec, 0xffffffff);
+    EXPECT_EQ(read32(dut, OTP_WINDOW + 0xec), 0u);
+    EXPECT_EQ(read32(dut, LCS_VALUE), 0xeeeea5a5u);
+    EXPECT_EQ(read32(dut, SP_ENABLE), 0u);
+}
+
 int sc_main(int argc, char* argv[])
 {
     cci_utils::consuming_broker broker("global_broker");

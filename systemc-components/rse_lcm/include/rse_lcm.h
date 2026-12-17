@@ -15,6 +15,7 @@
 
 #include <cci_configuration>
 #include <module_factory_registery.h>
+#include <ports/multiinitiator-signal-socket.h>
 #include <systemc>
 #include <tlm>
 #include <tlm_sockets_buswidth.h>
@@ -39,6 +40,8 @@ class rse_lcm : public sc_core::sc_module
     static constexpr uint32_t LCS_SE = 0xeeeea5a5;
     static constexpr uint32_t LCM_TRUE = 0xffffffff;
     static constexpr uint32_t SP_ENABLE_MAGIC = 0x5ec10e1e;
+    static constexpr uint32_t OTP_TP_CONFIG = 0x0e0;
+    static constexpr uint32_t OTP_CM_CONFIG_1 = 0x0e4;
     static constexpr uint32_t OTP_CM_CONFIG_2 = 0x0e8;
     static constexpr uint32_t OTP_DM_CONFIG = 0x0ec;
 
@@ -75,25 +78,22 @@ class rse_lcm : public sc_core::sc_module
         return offset >= OTP_WINDOW && offset + len <= otp_limit();
     }
 
-    static bool range_includes(uint64_t offset, unsigned int len, uint32_t word_offset)
+    uint32_t key_counts(unsigned first, unsigned count) const
     {
-        return offset <= word_offset && offset + len >= word_offset + sizeof(uint32_t);
+        uint32_t result = 0;
+        for (unsigned i = 0; i < count; ++i) {
+            unsigned zeros = 256;
+            for (unsigned j = 0; j < 32; ++j)
+                zeros -= __builtin_popcount(m_regs[OTP_WINDOW + (first + i) * 32 + j]);
+            result |= (zeros & 0xffu) << (8 * i);
+        }
+        return result;
     }
 
-    void update_lcs_from_otp_write(uint64_t otp_offset, unsigned int len)
+    void request_reset()
     {
-        if (range_includes(otp_offset, len, OTP_CM_CONFIG_2) &&
-            load32(LCS_VALUE) == LCS_CM) {
-            store32(LCS_VALUE, LCS_DM);
-        }
-
-        if (range_includes(otp_offset, len, OTP_DM_CONFIG) &&
-            load32(LCS_VALUE) == LCS_DM) {
-            store32(LCS_VALUE, LCS_SE);
-            if (p_otp_lock_after_provision.get_value()) {
-                m_otp_locked = true;
-            }
-        }
+        if (system_reset.size())
+            system_reset.async_write_vector({true, false});
     }
 
     void flush_otp_image(uint64_t field, unsigned int len)
@@ -151,11 +151,46 @@ class rse_lcm : public sc_core::sc_module
             return true;
         }
 
-        for (unsigned int i = 0; i < len; ++i) {
-            m_regs[offset + i] |= data[i];
+        const auto field = offset - OTP_WINDOW;
+        const auto lcs = load32(LCS_VALUE);
+        bool reset = false;
+        if (field + len > OTP_TP_CONFIG && field < OTP_DM_CONFIG + 4) {
+            if (len != 4 || (field & 3) || load32(offset))
+                return true;
+            uint32_t value;
+            std::memcpy(&value, data, sizeof(value));
+            if (field == OTP_TP_CONFIG && lcs == LCS_CM && load32(TP_MODE) == 0x33cc) {
+                if (value != 0xffff && value != 0xffff0000)
+                    return true;
+                store32(TP_MODE, value == 0xffff ? 0x111155aa : 0x2222aa55);
+            } else if (load32(SP_ENABLE) != LCM_TRUE) {
+                return true;
+            } else if (field == OTP_CM_CONFIG_1 && lcs == LCS_CM && value == LCM_TRUE) {
+                // The command burns the per-key zero counts, not the command word.
+                value = key_counts(0, 4);
+            } else if (field == OTP_CM_CONFIG_2 && lcs == LCS_CM && (value & 0x800) &&
+                       load32(OTP_WINDOW + OTP_CM_CONFIG_1) != 0 &&
+                       load32(OTP_WINDOW + OTP_CM_CONFIG_1) == key_counts(0, 4) &&
+                       (value & 0xff) == key_counts(6, 1)) {
+                store32(LCS_VALUE, LCS_DM);
+                reset = true;
+            } else if (field == OTP_DM_CONFIG && lcs == LCS_DM && value == LCM_TRUE) {
+                value = key_counts(4, 2);
+                store32(LCS_VALUE, LCS_SE);
+                store32(SP_ENABLE, 0);
+                m_otp_locked = p_otp_lock_after_provision.get_value();
+                reset = true;
+            } else {
+                return true;
+            }
+            store32(offset, value);
+        } else {
+            for (unsigned int i = 0; i < len; ++i)
+                m_regs[offset + i] |= data[i];
         }
-        update_lcs_from_otp_write(offset - OTP_WINDOW, len);
-        flush_otp_image(offset - OTP_WINDOW, len);
+        flush_otp_image(field, len);
+        if (reset)
+            request_reset();
         return true;
     }
 
@@ -209,7 +244,9 @@ class rse_lcm : public sc_core::sc_module
         case SP_ENABLE:
             if (value == SP_ENABLE_MAGIC) {
                 store32(SP_ENABLE, LCM_TRUE);
-                if (p_otp_lock_after_provision.get_value()) {
+                if (load32(LCS_VALUE) == LCS_CM || load32(LCS_VALUE) == LCS_DM) {
+                    request_reset();
+                } else if (p_otp_lock_after_provision.get_value()) {
                     m_otp_locked = true;
                 }
             } else {
@@ -246,6 +283,13 @@ class rse_lcm : public sc_core::sc_module
 
         if (trans.get_command() == tlm::TLM_READ_COMMAND) {
             std::memcpy(data, &m_regs[offset], len);
+            if (len == 4 && (offset == OTP_WINDOW + OTP_CM_CONFIG_1 ||
+                             offset == OTP_WINDOW + OTP_DM_CONFIG)) {
+                uint32_t stored = load32(offset);
+                uint32_t error = stored ? stored ^ (offset == OTP_WINDOW + OTP_CM_CONFIG_1 ?
+                                                   key_counts(0, 4) : key_counts(4, 2)) : 0;
+                std::memcpy(data, &error, len);
+            }
         } else if (trans.get_command() == tlm::TLM_WRITE_COMMAND) {
             if (write_otp(offset, data, len)) {
                 /* handled by OTP window semantics */
@@ -292,6 +336,7 @@ public:
     cci::cci_param<bool> p_trace;
     cci::cci_param<unsigned int> p_trace_limit;
     cci::cci_param<std::string> p_otp_image;
+    MultiInitiatorSignalSocket<> system_reset{"system_reset"};
     cci::cci_param<uint32_t> p_lcs;
     cci::cci_param<uint32_t> p_tp_mode;
     cci::cci_param<uint32_t> p_sp_enable;

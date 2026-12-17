@@ -161,6 +161,7 @@ function module.create(ctx, runtime)
             "duplicate object: platform.rse_lcm_regs")
         platform.rse_lcm_regs = {
             moduletype = "rse_lcm";
+            system_reset = {bind = "&apollo_system_reset_fanout.reset_in"};
             trace = lcm_trace;
             trace_limit = lcm_trace_limit;
             lcs = rse_lcm_lcs;
