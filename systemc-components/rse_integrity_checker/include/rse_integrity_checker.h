@@ -12,6 +12,7 @@
 
 #include <cci_configuration>
 #include <module_factory_registery.h>
+#include <tlm_utils/simple_initiator_socket.h>
 #include <systemc>
 #include <tlm>
 #include <tlm_sockets_buswidth.h>
@@ -101,6 +102,47 @@ class rse_integrity_checker : public sc_core::sc_module
                offset == CIDR1 || offset == CIDR2 || offset == CIDR3;
     }
 
+    bool transfer(uint32_t addr, uint32_t& word, tlm::tlm_command cmd)
+    {
+        // The RSE checker reads OTP and SRAM and writes results only to SRAM.
+        const bool ram = (addr >= 0x31000000 && addr < 0x31080000) ||
+                         (addr >= 0x34000000 && addr < 0x34008000) ||
+                         (addr >= 0x30000000 && addr < 0x30008000);
+        const bool otp = addr >= 0x500a1000 && addr < 0x500b1000;
+        if (!initiator_socket.size() || (addr & 3) ||
+            !(ram || (otp && cmd == tlm::TLM_READ_COMMAND)))
+            return false;
+        tlm::tlm_generic_payload tx;
+        tx.set_address(addr);
+        tx.set_command(cmd);
+        tx.set_data_ptr(reinterpret_cast<unsigned char*>(&word));
+        tx.set_data_length(sizeof(word));
+        tx.set_streaming_width(sizeof(word));
+        auto delay = sc_core::SC_ZERO_TIME;
+        initiator_socket->b_transport(tx, delay);
+        return tx.is_response_ok();
+    }
+
+    uint32_t zero_count(uint32_t control)
+    {
+        constexpr uint32_t error = 4;
+        uint32_t addr = load32(ICDA);
+        const uint32_t blocks = load32(ICDL);
+        if ((control & 0xe) || (addr & 7) || blocks > 0x80000 / 8)
+            return error;
+        uint32_t count = 0, word = 0;
+        for (uint32_t i = 0; i < blocks * 2; ++i) {
+            if (!transfer(addr + i * 4, word, tlm::TLM_READ_COMMAND)) return error;
+            count += 32 - __builtin_popcount(word);
+        }
+        store32(ICCVAL_BASE, count);
+        if (control & (1u << 4))
+            return transfer(load32(ICCVA), count, tlm::TLM_WRITE_COMMAND) ? ICIS_DONE : error;
+        if (!blocks) return ICIS_DONE;
+        if (!transfer(load32(ICEVA), word, tlm::TLM_READ_COMMAND)) return error;
+        return count == word ? ICIS_DONE : 2;
+    }
+
     void write32(uint32_t offset, uint32_t value)
     {
         switch (offset) {
@@ -111,7 +153,7 @@ class rse_integrity_checker : public sc_core::sc_module
         case ICC:
             store32(ICC, value);
             if (value & ICC_START) {
-                store32(ICIS, load32(ICIS) | ICIS_DONE);
+                store32(ICIS, load32(ICIS) | zero_count(value));
             }
             break;
         default:
@@ -176,6 +218,7 @@ class rse_integrity_checker : public sc_core::sc_module
     }
 
 public:
+    tlm_utils::simple_initiator_socket_optional<rse_integrity_checker, DEFAULT_TLM_BUSWIDTH> initiator_socket{"initiator_socket"};
     cci::cci_param<bool> p_trace;
     cci::cci_param<unsigned int> p_trace_limit;
     cci::cci_param<uint32_t> p_build_config;

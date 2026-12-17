@@ -116,6 +116,15 @@ TEST(RseIntegrityCheckerTest, RejectsOutOfRangeTransactions)
     EXPECT_EQ(trans.get_response_status(), tlm::TLM_ADDRESS_ERROR_RESPONSE);
 }
 
+TEST(RseIntegrityCheckerTest, ReportsMissingMemory)
+{
+    rse_integrity_checker dut("checker");
+    write32(dut, ICDA, 0x34000000);
+    write32(dut, ICDL, 1);
+    write32(dut, ICC, 1);
+    EXPECT_EQ(read32(dut, ICIS), 4u);
+}
+
 int sc_main(int argc, char* argv[])
 {
     cci_utils::consuming_broker broker("global_broker");

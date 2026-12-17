@@ -265,6 +265,7 @@ function module.create(ctx, runtime)
             "duplicate object: platform.rse_integrity_checker_regs")
         platform.rse_integrity_checker_regs = {
             moduletype = "rse_integrity_checker";
+            initiator_socket = {bind = "&rse_router.target_socket"};
             trace = integrity_checker_trace;
             trace_limit = integrity_checker_trace_limit;
             build_config = RSE_INTEGRITY_CHECKER_BUILD_CONFIG;
