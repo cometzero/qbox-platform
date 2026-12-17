@@ -12,6 +12,8 @@
 
 #include <cci_configuration>
 #include <module_factory_registery.h>
+#include <ports/initiator-signal-socket.h>
+#include <ports/target-signal-socket.h>
 #include <systemc>
 #include <tlm>
 #include <tlm_sockets_buswidth.h>
@@ -20,6 +22,7 @@
 class rse_sam : public sc_core::sc_module
 {
     static constexpr uint64_t REG_BYTES = 0x1000;
+    static constexpr uint32_t DMA_ACTIVE = 1u << 2;
     static constexpr uint32_t SAMBC = 0x000;
     static constexpr uint32_t SAMES_BASE = 0x004;
     static constexpr uint32_t SAMECL_BASE = 0x00c;
@@ -116,6 +119,9 @@ class rse_sam : public sc_core::sc_module
         }
 
         if (!is_read_only(offset)) {
+            // Hold the configuration request until DMA-350 acknowledges it.
+            if (in_words(offset, SAMRRLS_BASE, SAM_RESPONSE_WORDS) && config_req.get_interface())
+                config_req->write(DMA_ACTIVE);
             store32(offset, value);
         }
     }
@@ -174,6 +180,8 @@ class rse_sam : public sc_core::sc_module
     }
 
 public:
+    InitiatorSignalSocket<uint32_t> config_req{"config_req"};
+    TargetSignalSocket<uint32_t> config_ack{"config_ack"};
     cci::cci_param<bool> p_trace;
     cci::cci_param<unsigned int> p_trace_limit;
     cci::cci_param<uint32_t> p_build_config;
@@ -187,6 +195,10 @@ public:
         , target_socket("target_socket")
     {
         reset_registers();
+        config_ack.register_value_changed_cb([this](uint32_t ack) {
+            if ((ack & DMA_ACTIVE) && config_req.get_interface())
+                config_req->write(0);
+        });
         target_socket.register_b_transport(this, &rse_sam::b_transport);
         target_socket.register_transport_dbg(this, &rse_sam::transport_dbg);
     }

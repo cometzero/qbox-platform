@@ -182,6 +182,7 @@ function module.create(ctx, runtime)
             "duplicate object: platform.rse_sam_regs")
         platform.rse_sam_regs = {
             moduletype = "rse_sam";
+            config_req = {bind = "&rse_dma350.trig_in_4"};
             trace = sam_trace;
             trace_limit = sam_trace_limit;
             build_config = RSE_SAM_BUILD_CONFIG;

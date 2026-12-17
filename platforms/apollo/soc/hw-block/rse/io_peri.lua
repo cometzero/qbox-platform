@@ -86,6 +86,7 @@ function module.create(ctx, runtime)
             "duplicate object: platform.rse_dma350")
         platform.rse_dma350 = {
             moduletype = "dma350";
+            trig_ack_4 = {bind = "&rse_sam_regs.config_ack"};
             trace = dma350_trace;
             trace_limit = dma350_trace_limit;
             trace_filter = dma350_trace_filter;
