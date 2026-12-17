@@ -1,5 +1,20 @@
 # QBox Apollo Platform
 
+## RSE provisioning on QVP
+
+The v2.3 Baremetal launcher starts QBox in CM with virgin TP mode on
+a cache miss. The RSE firmware consumes the combined message at SRAM1
+offset `0x20000`. SAM holds its configuration request on DMA-350 input 4
+until the DMA controller acknowledges it. The LCM handles secure
+provisioning reset, TCI selection, key zero counts and CM to DM to SE
+transitions. The integrity checker computes or compares zero counts
+through the RSE router for the supported SRAM and OTP windows.
+
+The launcher stops this pass after BL2 decryption, validates the UART
+sequence and OTP layout, then starts a fresh SE boot. This exercises the
+development TCI flow. It does not qualify PCI provisioning, hardware
+entropy, physical OTP programming or reset timing.
+
 ## Zena CSS v2.3 Cfg2 guest device tree
 
 The four-core baremetal QVP images use `apollo-qvp.dtb`
