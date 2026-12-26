@@ -76,8 +76,10 @@ class apollo_cpu_ras : public sc_core::sc_module
         const uint64_t offset = trans.get_address();
         const unsigned int length = trans.get_data_length();
         unsigned char* data = trans.get_data_ptr();
-        if (data == nullptr || (length != 4 && length != 8) ||
-            offset + length > RECORD_SIZE || (offset % length) != 0) {
+        // SCP reads individual bytes of ERRSTATUS while generating CPER.
+        const bool narrow_read = trans.is_read() && (length == 1 || length == 2);
+        if (data == nullptr || (!narrow_read && length != 4 && length != 8) ||
+            offset > RECORD_SIZE - length || (offset % length) != 0) {
             trans.set_response_status(tlm::TLM_ADDRESS_ERROR_RESPONSE);
             return false;
         }

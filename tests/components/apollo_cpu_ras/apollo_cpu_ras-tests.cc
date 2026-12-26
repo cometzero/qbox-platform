@@ -60,18 +60,20 @@ public:
     }
 };
 
-uint64_t access64(TlmInitiator& initiator, uint64_t offset,
-                  tlm::tlm_command command, uint64_t value = 0)
+uint64_t access_record(TlmInitiator& initiator, uint64_t offset,
+                  tlm::tlm_command command, uint64_t value = 0,
+                  unsigned int width = sizeof(uint64_t),
+                  tlm::tlm_response_status expected = tlm::TLM_OK_RESPONSE)
 {
     tlm::tlm_generic_payload trans;
     trans.set_address(offset);
     trans.set_command(command);
-    trans.set_data_length(sizeof(value));
-    trans.set_streaming_width(sizeof(value));
+    trans.set_data_length(width);
+    trans.set_streaming_width(width);
     trans.set_data_ptr(reinterpret_cast<unsigned char*>(&value));
     sc_core::sc_time delay = sc_core::SC_ZERO_TIME;
     initiator.socket->b_transport(trans, delay);
-    EXPECT_EQ(trans.get_response_status(), tlm::TLM_OK_RESPONSE);
+    EXPECT_EQ(trans.get_response_status(), expected);
     return value;
 }
 
@@ -92,17 +94,24 @@ TEST(ApolloCpuRasTest, UncontainableFaultPublishesRecordAndClusterIrq)
     sc_core::sc_start(sc_core::sc_time(2, sc_core::SC_PS));
 
     EXPECT_EQ(
-        access64(initiator, ERR_STATUS, tlm::TLM_READ_COMMAND),
+        access_record(initiator, ERR_STATUS, tlm::TLM_READ_COMMAND),
         STATUS_V | STATUS_UE);
     ASSERT_FALSE(irq.observed.empty());
     EXPECT_TRUE(irq.observed.front());
+    EXPECT_EQ(access_record(initiator, ERR_STATUS + 3, tlm::TLM_READ_COMMAND, 0, 1), 0x60u);
+    EXPECT_EQ(access_record(initiator, ERR_STATUS + 2, tlm::TLM_READ_COMMAND, 0, 2), 0x6000u);
+    access_record(initiator, ERR_STATUS + 3, tlm::TLM_WRITE_COMMAND, 0x60, 1,
+                  tlm::TLM_ADDRESS_ERROR_RESPONSE);
+    access_record(initiator, UINT64_MAX, tlm::TLM_READ_COMMAND, 0, 1,
+                  tlm::TLM_ADDRESS_ERROR_RESPONSE);
+    EXPECT_TRUE(irq.observed.back());
 
-    (void)access64(
+    (void)access_record(
         initiator,
         ERR_STATUS,
         tlm::TLM_WRITE_COMMAND,
         STATUS_V | STATUS_UE);
-    EXPECT_EQ(access64(initiator, ERR_STATUS, tlm::TLM_READ_COMMAND), 0u);
+    EXPECT_EQ(access_record(initiator, ERR_STATUS, tlm::TLM_READ_COMMAND), 0u);
     EXPECT_FALSE(irq.observed.back());
 }
 
