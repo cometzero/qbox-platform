@@ -111,6 +111,7 @@ class zena_fmu : public sc_core::sc_module
     unsigned int m_event_sequence = 0;
     bool m_critical_irq = false;
     bool m_non_critical_irq = false;
+    bool m_critical_ssu = false;
     bool m_fault_input_level = false;
     bool m_external_fault_pending = false;
 
@@ -642,6 +643,7 @@ class zena_fmu : public sc_core::sc_module
         }
         m_critical_irq = false;
         m_non_critical_irq = false;
+        m_critical_ssu = false;
         m_fault_input_level = false;
         m_external_fault_pending = false;
         m_observed_events.clear();
@@ -666,6 +668,11 @@ class zena_fmu : public sc_core::sc_module
     {
         auto& bank = m_banks[bank_index];
         std::array<bool, MAX_RECORDS> levels = bank.summary_level;
+        // SI GICT pins are distinct from the GIC leaf FMU outputs (203/204).
+        if (bank_index == 4) {
+            levels[201] = gic_fhi.read();
+            levels[202] = gic_eri.read();
+        }
         for (const auto& source : m_device_levels) {
             if (source.first.second / BANK_BYTES == bank_index)
                 levels[(source.first.second % BANK_BYTES) / RECORD_STRIDE] =
@@ -746,7 +753,11 @@ class zena_fmu : public sc_core::sc_module
             critical |= critical_output(root, index);
             non_critical |= non_critical_output(root, index);
         }
-        if (critical != m_critical_irq || non_critical != m_non_critical_irq) {
+        // Cfg2 reports SI GICT ERI via FHI to CL0 but raises ERRC at the SSU.
+        const bool ssu = critical || (non_critical && non_critical_output(m_banks[4], 202));
+        if (critical != m_critical_irq || non_critical != m_non_critical_irq ||
+            ssu != m_critical_ssu) {
+            m_critical_ssu = ssu;
             m_critical_irq = critical;
             m_non_critical_irq = non_critical;
             emit_irqs();
@@ -759,7 +770,7 @@ class zena_fmu : public sc_core::sc_module
             critical_irq->write(m_critical_irq);
         }
         if (critical_ssu.size() != 0) {
-            critical_ssu->write(m_critical_irq);
+            critical_ssu->write(m_critical_ssu);
         }
         if (non_critical_irq.size() != 0) {
             non_critical_irq->write(m_non_critical_irq);
@@ -806,6 +817,8 @@ public:
     InitiatorSignalSocket<bool> critical_ssu;
     InitiatorSignalSocket<bool> non_critical_ssu;
     TargetSignalSocket<bool> fault_in;
+    TargetSignalSocket<bool> gic_fhi {"gic_fhi"};
+    TargetSignalSocket<bool> gic_eri {"gic_eri"};
 
     explicit zena_fmu(sc_core::sc_module_name name)
         : sc_core::sc_module(name)
@@ -857,6 +870,8 @@ public:
         });
         fault_in.register_value_changed_cb(
             [this](bool value) { fault_input_changed(value); });
+        gic_fhi.register_value_changed_cb([this](bool) { update_irqs(); });
+        gic_eri.register_value_changed_cb([this](bool) { update_irqs(); });
     }
 
     void before_end_of_elaboration() override

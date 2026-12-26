@@ -1618,9 +1618,26 @@ TEST(Gicx00MultiviewTest, DiagnosticRamInjectionReportsRasWithoutContainingInter
     EXPECT_EQ(read_dist32(dut, 0xe10c), 0u);
 }
 
+TEST(Gicx00MultiviewTest, Cfg2FmuRoutesUeOnceWithoutSuppressingIndependentCe)
+{
+    gic720ae_ras ras;
+    ras.records[2].control = 8;
+    ras.report(2, 0);
+    EXPECT_TRUE(ras.level(0, true));
+    ras.records[2].control |= 4;
+    EXPECT_TRUE(ras.level(0));
+    EXPECT_TRUE(ras.level(1));
+    EXPECT_FALSE(ras.level(0, true));
+    ras.records[1].control = 0x100;
+    ras.report(1, 0);
+    EXPECT_TRUE(ras.level(0, true));
+    EXPECT_TRUE(ras.level(1));
+}
+
 TEST(Gicx00MultiviewTest, DiagnosticRamBoundsSplitWritesCounterOverflowAndVisibility)
 {
     gicx00_multiview dut("gic_ras_bounds");
+    dut.p_ras_cfg2_diagnostics = true;
     const uint64_t discovery = read_dist64(dut, 0xea08);
     EXPECT_TRUE(discovery & (1ull << 60));
     EXPECT_EQ(discovery & 0x1ff, 127u);
@@ -1642,6 +1659,22 @@ TEST(Gicx00MultiviewTest, DiagnosticRamBoundsSplitWritesCounterOverflowAndVisibi
     access<uint64_t>(dut, false, 0, 0x1f010, tlm::TLM_WRITE_COMMAND,
                      (1ull << 63) | 0x8000);
     EXPECT_TRUE(read_dist32(dut, 0x2e000) & (1u << 7));
+    EXPECT_EQ(read_dist32(dut, 0x201e0), 0u);
+    const uint64_t ue = (1ull << 63) | 0x80028000;
+    EXPECT_EQ(read_dist32(dut, 0xe108), 0u);
+    write_dist64(dut, 0xea08, ue);
+    EXPECT_EQ(read_dist32(dut, 0xe108), 1u);
+    write_dist32(dut, 0x20090, 0xffffffff);
+    EXPECT_EQ(read_dist32(dut, 0xe108), 1u);
+    write_dist32(dut, 0xe108, 2);
+    EXPECT_EQ(read_dist32(dut, 0xe108), 1u);
+    write_dist32(dut, 0xe108, 1);
+    EXPECT_EQ(read_dist32(dut, 0xe108), 0u);
+    access<uint64_t>(dut, false, 0, 0x1f010, tlm::TLM_WRITE_COMMAND, ue);
+    EXPECT_EQ(read_dist32(dut, 0x20220), 1u << 7);
+    write_dist32(dut, 0x20210, 0xffffffff);
+    access<uint64_t>(dut, false, 0, 0x1f010, tlm::TLM_WRITE_COMMAND, ue | (1ull << 32));
+    EXPECT_EQ(read_dist32(dut, 0x20220), 1u << 8);
     EXPECT_EQ(read_redist32(dut, 0, 0x1c100), 0u);
 }
 

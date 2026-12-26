@@ -59,11 +59,13 @@ public:
             if (index == 0) { rec.address = address; rec.status |= 1u << 31; }
         } else rec.misc = (rec.misc & ~(0xffull << 32)) | (uint64_t(count) << 32);
     }
-    bool level(unsigned kind) const
+    bool level(unsigned kind, bool prefer_eri = false) const
     {
         for (unsigned index = 0; index < records.size(); ++index) {
             const auto& rec = records[index];
             if (!(rec.status & V)) continue;
+            // Cfg2 routes each UE to one FMU input, even if both interrupts are enabled.
+            if (prefer_eri && kind == 0 && !corrected(index) && (rec.control & 4)) continue;
             if (kind == 0 && ((corrected(index) && (rec.control & 0x100)) ||
                              (!corrected(index) && (rec.control & 8)))) return true;
             if (kind == 1 && !corrected(index) && (rec.control & 4)) return true;

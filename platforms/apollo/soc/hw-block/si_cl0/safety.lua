@@ -74,6 +74,7 @@ function module.create(ctx, _runtime)
             moduletype = "zena_fmu";
             bank_count = SI_CL0_FMU_BANK_COUNT;
             record_count = SI_CL0_FMU_RECORD_COUNT;
+            -- Cfg2 delivers both SI GICT inputs (201/202) via the FMU FHI.
             critical_records = "0:0,0:2,0:4,0:6," ..
                 "1:3,1:18,1:33,1:48,1:68,1:78,1:167," ..
                 "3:2,3:130," ..
@@ -150,6 +151,8 @@ function module.create(ctx, _runtime)
                 log_level = 0;
             }
         end
+        platform.si_gic_multiview.ras_fault = {bind = "&si_cl0_fmu.gic_fhi"}
+        platform.si_gic_multiview.ras_error = {bind = "&si_cl0_fmu.gic_eri"}
         platform.si_gic_multiview.fmu_error_socket = {
             bind = "&si_cl0_gic_fmu.error_socket";
         }

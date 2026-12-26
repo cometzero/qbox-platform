@@ -536,16 +536,21 @@ TEST(ZenaFmuTest, FaultSignalsFollowCriticalAndNonCriticalStatus)
         "fmu_external.event_log", cci::cci_value(event_log));
 
     zena_fmu level_fmu("fmu_levels");
-    level_fmu.p_critical_records.set_value("1:3");
+    level_fmu.p_critical_records.set_value("0:6,1:3");
     level_fmu.p_corrected_records.set_value("1:4");
     TlmBinder producer_a("producer_a"), producer_b("producer_b");
     producer_a.socket.bind(level_fmu.device_fault_socket);
     producer_b.socket.bind(level_fmu.device_fault_socket);
     SignalSink level_critical("level_critical"), level_nc("level_nc");
+    SignalSink level_ssu("level_ssu");
+    level_fmu.critical_ssu.bind(level_ssu.signal);
     level_fmu.critical_irq.bind(level_critical.signal);
     level_fmu.non_critical_irq.bind(level_nc.signal);
     FaultSource level_reset("level_reset");
     level_reset.signal.bind(level_fmu.reset_in);
+    FaultSource gic_fhi("gic_fhi"), gic_eri("gic_eri");
+    gic_fhi.signal.bind(level_fmu.gic_fhi);
+    gic_eri.signal.bind(level_fmu.gic_eri);
     zena_fmu dut("fmu_signals");
     zena_fmu external_fmu("fmu_external");
     zena_fmu disabled_fmu("fmu_disabled");
@@ -607,6 +612,25 @@ TEST(ZenaFmuTest, FaultSignalsFollowCriticalAndNonCriticalStatus)
     auto has_level = [](const SignalSink& sink) {
         return !sink.observed.empty() && sink.observed.back();
     };
+    for (auto pin : {201u, 202u}) {
+        auto& source = pin == 201 ? gic_fhi : gic_eri;
+        const unsigned root = 7;
+        source.write(true);
+        sc_core::sc_start(sc_core::sc_time(2, sc_core::SC_PS));
+        EXPECT_FALSE(has_level(level_critical));
+        EXPECT_TRUE(has_level(level_nc));
+        EXPECT_EQ(has_level(level_ssu), pin == 202);
+        EXPECT_TRUE(read32(level_fmu, record_offset(root, ERR_STATUS)) & STATUS_V);
+        ack(4, pin);
+        EXPECT_TRUE(read32(level_fmu, 4 * BANK_BYTES + record_offset(pin, ERR_STATUS)) & STATUS_V);
+        source.write(false);
+        sc_core::sc_start(sc_core::sc_time(2, sc_core::SC_PS));
+        ack(4, pin);
+        ack(0, root);
+        EXPECT_FALSE(has_level(level_ssu));
+        EXPECT_FALSE(has_level(level_critical));
+        EXPECT_FALSE(has_level(level_nc));
+    }
     EXPECT_EQ(send_level(producer_a, 3, 3), tlm::TLM_OK_RESPONSE);
     EXPECT_TRUE(has_level(level_critical));
     EXPECT_EQ(send_level(producer_a, 3, 0), tlm::TLM_GENERIC_ERROR_RESPONSE);

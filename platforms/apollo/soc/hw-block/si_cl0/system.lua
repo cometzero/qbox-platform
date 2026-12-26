@@ -210,6 +210,7 @@ function module.create(ctx, runtime)
             trace = si_gic_trace;
             trace_limit = si_gic_trace_limit;
             backend_multi_view = true;
+            ras_cfg2_diagnostics = true;
             internal_spi = {bind = "&si_cl0_gic.internal_spi";};
             internal_spi_view2 = {bind = "&si_cl1_gic.internal_spi";};
             backend_socket = {bind = "&si_gic_backend_router.target_socket";};

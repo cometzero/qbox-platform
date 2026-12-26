@@ -83,6 +83,7 @@ class gicx00_multiview : public sc_core::sc_module
     // architectural pending/active/enable state remains in the backend GIC.
     std::array<std::vector<bool>, 2> m_injection_levels;
     std::array<uint32_t, 32> m_spi_error {};
+    std::array<uint32_t, 32> m_spi_diagnostic {};
     std::array<uint32_t, 32> m_spi_group_error {};
     std::array<uint32_t, 32> m_spi_view_error {};
     std::array<uint32_t, REDIST_COUNT> m_ppi_error {};
@@ -131,6 +132,7 @@ class gicx00_multiview : public sc_core::sc_module
         m_dprir.fill(0);
         m_policy_dirty = true;
         m_spi_error.fill(0);
+        m_spi_diagnostic.fill(0);
         m_spi_group_error.fill(0);
         m_spi_view_error.fill(0);
         m_ppi_error.fill(0);
@@ -1094,7 +1096,12 @@ class gicx00_multiview : public sc_core::sc_module
                     if (value & (1u << bit)) refresh_spi_owner(word * 32 + bit);
                 }
             }
-            value = state & allowed;
+            if (base == 0xe100 && view == 0 && secure) {
+                if (trans.is_write()) m_spi_diagnostic[word] &= ~value;
+                value = (state | m_spi_diagnostic[word]) & allowed;
+            } else {
+                value = state & allowed;
+            }
         }
         if (trans.is_read()) std::memcpy(trans.get_data_ptr(), &value, 4);
         trans.set_response_status(tlm::TLM_OK_RESPONSE);
@@ -1273,7 +1280,7 @@ class gicx00_multiview : public sc_core::sc_module
         for (auto id : next)
             if (id && id != m_ras_asserted[0] && id != m_ras_asserted[1]) emit(id, true);
         m_ras_asserted = next;
-        if (ras_fault.size()) ras_fault->write(m_ras.level(0));
+        if (ras_fault.size()) ras_fault->write(m_ras.level(0, p_ras_cfg2_diagnostics.get_value()));
         if (ras_error.size()) ras_error->write(m_ras.level(1));
     }
 
@@ -1366,10 +1373,21 @@ class gicx00_multiview : public sc_core::sc_module
                         unsigned bits = 0, count = p_spi_count.get_value() - 1;
                         while (count) { ++bits; count >>= 1; }
                         data = address * 2 + (ram == 2);
+                        // Cfg2 SCP uses the FVP ICERRR bank shift for ERRINSR.
+                        // The diagnostic survives GICT ACK but must not mask a live SPI.
+                        if (ue && p_ras_cfg2_diagnostics.get_value() && data < p_spi_count.get_value()) {
+                            const unsigned word = 2 + data / 32;
+                            if (word < m_spi_diagnostic.size())
+                                m_spi_diagnostic[word] |= 1u << (data % 32);
+                        }
                         if (!ue) data |= bit << bits;
                     } else if (ram >= 16 && ram < 32) {
                         data = ((address & 15) << 8) | (ram - 16);
                         if (!ue) data |= bit << 12;
+                        // Cfg2 models the row-zero UE diagnostic during SGI generation.
+                        // shortcut: qualify other rows when RAM access context is modeled.
+                        else if (!address && p_ras_cfg2_diagnostics.get_value())
+                            data |= 1u << 7; // ERR8MISC0.SGI/Int
                     } else if (!ue) data |= bit << 16;
                     m_ras.report(record + ue, data);
                 }
@@ -1769,6 +1787,7 @@ public:
     cci::cci_param<bool> p_trace;
     cci::cci_param<unsigned int> p_trace_limit;
     cci::cci_param<bool> p_ras_lpi;
+    cci::cci_param<bool> p_ras_cfg2_diagnostics {"ras_cfg2_diagnostics", false};
     cci::cci_param<unsigned> p_ras_ram_width;
     cci::cci_param<unsigned> p_ras_ram_entries;
     cci::cci_param<bool> p_backend_multi_view;
