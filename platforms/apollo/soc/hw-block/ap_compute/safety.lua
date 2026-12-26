@@ -37,15 +37,20 @@ function safety.define(ctx, platform)
         }
     end
 
+    -- Cfg2 starts with the FMU itself selected. SI writes SMEN before SMINFO.
+    -- Route corrected faults to FHI and uncorrected faults to CRI.
     assert(platform.ap_cl0_ni710ae_fmu == nil, "duplicate Apollo object")
     if options.enable_ap_cpus then
         platform.ap_cl0_ni710ae_fmu = {
             moduletype = "zena_ni710ae_fmu";
+            ctlr_reset = 0x2101;
+            sminfo_reset = 0x61;
+            critical_vector = 0x3bfff;
             node_index = 0xb;
             parent_bank = 1;
             parent_critical_record = 3;
-            parent_non_critical_record = 1;
-            parent_fault_record = 2;
+            parent_non_critical_record = 2;
+            parent_fault_record = 1;
             target_socket = {
                 address = AP_FMU_CL0_BASE;
                 size = AP_REGISTER_WINDOW_SIZE;
@@ -60,11 +65,14 @@ function safety.define(ctx, platform)
     if options.enable_ap_cpus then
         platform.ap_cl1_ni710ae_fmu = {
             moduletype = "zena_ni710ae_fmu";
+            ctlr_reset = 0x2101;
+            sminfo_reset = 0x61;
+            critical_vector = 0x3bfff;
             node_index = 0xb;
             parent_bank = 1;
             parent_critical_record = 18;
-            parent_non_critical_record = 16;
-            parent_fault_record = 17;
+            parent_non_critical_record = 17;
+            parent_fault_record = 16;
             target_socket = {
                 address = AP_FMU_CL1_BASE;
                 size = AP_REGISTER_WINDOW_SIZE;
@@ -79,11 +87,14 @@ function safety.define(ctx, platform)
     if options.enable_ap_cpus then
         platform.ap_cl2_ni710ae_fmu = {
             moduletype = "zena_ni710ae_fmu";
+            ctlr_reset = 0x2101;
+            sminfo_reset = 0x61;
+            critical_vector = 0x3bfff;
             node_index = 0xb;
             parent_bank = 1;
             parent_critical_record = 33;
-            parent_non_critical_record = 31;
-            parent_fault_record = 32;
+            parent_non_critical_record = 32;
+            parent_fault_record = 31;
             target_socket = {
                 address = AP_FMU_CL2_BASE;
                 size = AP_REGISTER_WINDOW_SIZE;
@@ -98,11 +109,14 @@ function safety.define(ctx, platform)
     if options.enable_ap_cpus then
         platform.ap_cl3_ni710ae_fmu = {
             moduletype = "zena_ni710ae_fmu";
+            ctlr_reset = 0x2101;
+            sminfo_reset = 0x61;
+            critical_vector = 0x3bfff;
             node_index = 0xb;
             parent_bank = 1;
             parent_critical_record = 48;
-            parent_non_critical_record = 46;
-            parent_fault_record = 47;
+            parent_non_critical_record = 47;
+            parent_fault_record = 46;
             target_socket = {
                 address = AP_FMU_CL3_BASE;
                 size = AP_REGISTER_WINDOW_SIZE;

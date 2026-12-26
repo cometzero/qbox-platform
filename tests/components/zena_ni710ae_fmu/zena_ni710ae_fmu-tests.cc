@@ -78,7 +78,18 @@ TEST(Ni710Fmu, RegistersSecurityClassesOverflowResetAndDetectorTraffic)
         const uint64_t info = i == 67 ? 0x61 : i == 10 ? 0xa0004 : 0;
         broker.set_preset_cci_value("wide.node_info." + std::to_string(i), cci::cci_value(info));
     }
-    zena_ni710ae_fmu leaf("leaf"), wide("wide");
+    broker.set_preset_cci_value("cfg2.node_index", cci::cci_value(0x1au));
+    broker.set_preset_cci_value("cfg2.ctlr_reset", cci::cci_value(0x2101u));
+    broker.set_preset_cci_value("cfg2.sminfo_reset", cci::cci_value(uint64_t(0x61)));
+    broker.set_preset_cci_value("cfg2.critical_vector", cci::cci_value(0x3bfffu));
+    broker.set_preset_cci_value("cfg2.parent_critical_record", cci::cci_value(167u));
+    broker.set_preset_cci_value("cfg2.parent_fault_record", cci::cci_value(165u));
+    broker.set_preset_cci_value("cfg2.parent_non_critical_record", cci::cci_value(166u));
+    zena_ni710ae_fmu leaf("leaf"), wide("wide"), cfg2("cfg2");
+    Bus si("si");
+    Parent fmu1("fmu1");
+    si.socket.bind(cfg2.target_socket);
+    cfg2.fault_socket.bind(fmu1.socket);
     Bus bus("bus"), detector("detector"), wide_bus("wide_bus");
     Parent parent("parent");
     bus.socket.bind(leaf.target_socket);
@@ -239,6 +250,33 @@ TEST(Ni710Fmu, RegistersSecurityClassesOverflowResetAndDetectorTraffic)
     EXPECT_EQ(wide_bus.read(0xe008, 8), 8u);
     EXPECT_EQ(wide_bus.read(67 * 0x40 + 0x10) & CI, 0u); // default policy is non-critical.
     wide.reset();
+
+    // SI CL0 enables mechanisms before selecting the discovered FMU self-node.
+    constexpr unsigned self = 0x1a * 0x40;
+    EXPECT_EQ(si.read(0xffc8), 0x1bu);
+    EXPECT_EQ(si.read(self + 0x20), 0x61u);
+    for (unsigned mechanism : {2u, 14u, 13u}) {
+        si.write(0xe204, 0x3ffff);
+        if (mechanism == 2) si.write(0xe204, 0x3bfff);
+        si.write(0xe210, si.read(self + 0x20));
+        si.write(0xe214, si.read(self + 0x24));
+        si.write(0xe208, mechanism);
+        const bool corrected = mechanism == 14;
+        EXPECT_EQ(si.read(0xe000), 1u << 0x1a);
+        EXPECT_EQ(fmu1.levels[0x10000 + 165 * 0x40], corrected ? 1u : 0u);
+        EXPECT_EQ(fmu1.levels[0x10000 + 166 * 0x40], 0u);
+        EXPECT_EQ(fmu1.levels[0x10000 + 167 * 0x40], corrected ? 2u : 3u);
+        si.write(self + 0x10, si.read(self + 0x10));
+        EXPECT_EQ(si.read(0xe000), 0u);
+        EXPECT_EQ(fmu1.levels[0x10000 + 165 * 0x40], 0u);
+        EXPECT_EQ(fmu1.levels[0x10000 + 167 * 0x40], 2u);
+    }
+    si.write(8, 1);
+    si.write(0xe210, 0);
+    cfg2.reset();
+    EXPECT_EQ(si.read(8), 0x2101u);
+    EXPECT_EQ(si.read(0xe210), 0x61u);
+    EXPECT_EQ(si.read(0xe204), 0u);
     sc_core::sc_stop();
 }
 }

@@ -78,7 +78,8 @@ function module.create(ctx, _runtime)
                 "1:3,1:18,1:33,1:48,1:68,1:78,1:167," ..
                 "3:2,3:130," ..
                 "4:0,4:2,4:4,4:6,4:8,4:10,4:12,4:14,4:16,4:18,4:204";
-            corrected_records = "1:61,1:63,3:0,3:23,3:128,3:154,3:160,3:166,3:172";
+            corrected_records = "1:1,1:16,1:31,1:46,1:61,1:63,1:66,1:165," ..
+                "3:0,3:23,3:128,3:154,3:160,3:166,3:172";
             fault_input_enabled = true;
             fault_input_record = 0;
             fault_source = "si_cl0_ni710ae_primary_nci.apu_fault";
@@ -155,6 +156,9 @@ function module.create(ctx, _runtime)
             "duplicate object: platform.si_cl0_ni710ae_sys_ctrl")
         platform.si_cl0_ni710ae_sys_ctrl = {
             moduletype = "zena_ni710ae_fmu";
+            ctlr_reset = 0x2101;
+            sminfo_reset = 0x61;
+            critical_vector = 0x3bfff;
             node_index = 0x14;
             -- ERR_MISC0 node identities in FMU record order.
             node_info = {
@@ -165,8 +169,8 @@ function module.create(ctx, _runtime)
             };
             parent_bank = 1;
             parent_critical_record = 68;
-            parent_non_critical_record = 66;
-            parent_fault_record = 67;
+            parent_non_critical_record = 67;
+            parent_fault_record = 66;
             target_socket = {
                 address = HOST_NI710AE_SYS_CTRL_PHYS_BASE;
                 size = HOST_NI710AE_WINDOW_SIZE;
@@ -181,17 +185,22 @@ function module.create(ctx, _runtime)
             "duplicate object: platform.si_cl0_ni710ae_smd")
         platform.si_cl0_ni710ae_smd = {
             moduletype = "zena_ni710ae_fmu";
-            node_index = 0x17;
+            ctlr_reset = 0x2101;
+            sminfo_reset = 0x61;
+            critical_vector = 0x3bfff;
+            node_index = 0x1a;
             node_info = {
                 0x4, 0x10004, 0x20004, 0x30004, 0x40004, 0x50004,
                 0x5, 0x10005, 0x20005, 0x30005, 0x40005, 0x50005,
                 0x60005, 0x70009, 0x80009, 0x90009, 0xa0009, 0xb0009,
-                0x130006, 0x140006, 0x150006, 0x160006, 0x170006, 0x61,
+                0x130006, 0x140006, 0x150006, 0x160006, 0x170006,
+                -- Keep undescribed slots reserved before the Cfg2 FMU self-node.
+                0, 0, 0, 0x61,
             };
             parent_bank = 1;
             parent_critical_record = 167;
-            parent_non_critical_record = 165;
-            parent_fault_record = 166;
+            parent_non_critical_record = 166;
+            parent_fault_record = 165;
             target_socket = {
                 address = HOST_NI710AE_SMD_PHYS_BASE;
                 size = HOST_NI710AE_WINDOW_SIZE;

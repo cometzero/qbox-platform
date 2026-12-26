@@ -284,7 +284,8 @@ public:
     cci::cci_param<uint64_t> p_parent_base; // Retained config ABI; level input uses relative addresses.
     cci::cci_param<unsigned> p_node_index, p_parent_bank, p_parent_critical_record;
     cci::cci_param<unsigned> p_parent_non_critical_record, p_parent_fault_record;
-    cci::cci_param<unsigned> p_critical_vector;
+    cci::cci_param<unsigned> p_critical_vector, p_ctlr_reset;
+    cci::cci_param<uint64_t> p_sminfo_reset;
     cci::cci_param<std::vector<uint64_t>> p_node_info;
     tlm_utils::simple_target_socket<zena_ni710ae_fmu, DEFAULT_TLM_BUSWIDTH> target_socket;
     tlm_utils::simple_target_socket_optional<zena_ni710ae_fmu, DEFAULT_TLM_BUSWIDTH> error_socket;
@@ -297,6 +298,7 @@ public:
           p_parent_bank("parent_bank", 1), p_parent_critical_record("parent_critical_record", 2),
           p_parent_non_critical_record("parent_non_critical_record", 0),
           p_parent_fault_record("parent_fault_record", 1), p_critical_vector("critical_vector", 0),
+          p_ctlr_reset("ctlr_reset", 1), p_sminfo_reset("sminfo_reset", 0),
           p_node_info("node_info", std::vector<uint64_t>{}), target_socket("target_socket"),
           error_socket("error_socket"), fault_socket("fault_socket"), critical_irq("critical_irq"),
           non_critical_irq("non_critical_irq"), fault_irq("fault_irq"), reset_in("reset_in"),
@@ -315,11 +317,12 @@ public:
             if (level) { std::fill(m_status.begin(), m_status.end(), 0); update_irqs(); }
         });
         configure_nodes();
+        functional_reset();
     }
     void functional_reset()
     {
-        m_control = 1;
-        m_sminfo = 0;
+        m_control = p_ctlr_reset.get_value() & CTLR_MASK;
+        m_sminfo = p_sminfo_reset.get_value() & INFO_MASK;
         std::fill(m_enabled.begin(), m_enabled.end(), 0);
         m_unlocked = m_half_pending = false;
         update_irqs();
