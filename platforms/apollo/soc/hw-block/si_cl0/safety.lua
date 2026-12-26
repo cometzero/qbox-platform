@@ -133,6 +133,8 @@ function module.create(ctx, _runtime)
             platform["si_cl0_" .. fmu.name .. "_fmu"] = {
                 moduletype = "zena_device_fmu";
                 mhu_profile = fmu.name ~= "gic";
+                -- Cfg2 SCP arms the AP GIC explicitly and expects SI CRI/ERI at reset.
+                irq_enabled_at_reset = true;
                 clock_period_ns = 8;
                 gci_count = 2;
                 parent_bank = 4;

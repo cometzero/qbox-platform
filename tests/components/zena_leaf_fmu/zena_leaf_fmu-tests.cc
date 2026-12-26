@@ -669,6 +669,7 @@ TEST(ZenaLeafFmuTest, IrqLevelsAndResetClearBothFmuStages)
     ASSERT_TRUE(binder.try_bind_all<DEFAULT_TLM_BUSWIDTH>(&wide.optional_input, &wide.optional_output));
     EXPECT_EQ(wide.input.read(), 0u);
     auto broker = cci::cci_get_global_broker(cci::cci_originator("route_fmu_test"));
+    broker.set_preset_cci_value("route_leaf.irq_enabled_at_reset", cci::cci_value(true));
     broker.set_preset_cci_value("route_leaf.parent_critical_record", cci::cci_value(204u));
     broker.set_preset_cci_value("route_leaf.parent_non_critical_record", cci::cci_value(203u));
     broker.set_preset_cci_value("route_parent.critical_records", cci::cci_value(std::string("0:6,4:204")));
@@ -702,8 +703,8 @@ TEST(ZenaLeafFmuTest, IrqLevelsAndResetClearBothFmuStages)
         auto& initiator = route_initiator;
         auto& parent = route_parent;
     const uint32_t protection = (1u << 28) | (2u << 8);
-    initiator.protected_write(2 * 0x40 + 8, 3u | (1u << 13));
-    initiator.protected_write(3 * 0x40 + 8, 3u | (1u << 2));
+    EXPECT_EQ(initiator.access32(2 * 0x40 + 8, tlm::TLM_READ_COMMAND), 3u | (1u << 13));
+    EXPECT_EQ(initiator.access32(3 * 0x40 + 8, tlm::TLM_READ_COMMAND), 3u | (1u << 2));
     initiator.protected_write(0xf00, protection | 1u);
     initiator.protected_write(0xf08, protection | 1u);
     initiator.protected_write(0xf04, protection);

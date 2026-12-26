@@ -689,6 +689,7 @@ class zena_device_fmu : public sc_core::sc_module
 public:
     SC_HAS_PROCESS(zena_device_fmu);
     cci::cci_param<bool> p_mhu_profile;
+    cci::cci_param<bool> p_irq_enabled_at_reset;
     cci::cci_param<uint64_t> p_clock_period_ns;
     cci::cci_param<unsigned int> p_gci_count;
     cci::cci_param<unsigned int> p_spi_collator_count;
@@ -707,6 +708,7 @@ public:
     explicit zena_device_fmu(sc_core::sc_module_name name)
         : sc_core::sc_module(name)
         , p_mhu_profile("mhu_profile", false)
+        , p_irq_enabled_at_reset("irq_enabled_at_reset", false)
         , p_clock_period_ns("clock_period_ns", 0)
         , p_gci_count("gci_count", 1)
         , p_spi_collator_count("spi_collator_count", 1)
@@ -737,8 +739,11 @@ public:
         m_response_event.cancel();
         m_responses.clear();
         m_command_id = 0;
-        for (auto& record : m_records) {
-            record = Record{};
+        for (unsigned int i = 0; i < records(); ++i) {
+            m_records[i] = Record{};
+            if (p_irq_enabled_at_reset.get_value()) {
+                m_records[i].control |= (i & 1) ? CTLR_UI : CTLR_CI;
+            }
         }
         for (unsigned int type = 0; type < 6; ++type) {
             unsigned int count = type < types() ? 1 : 0;
