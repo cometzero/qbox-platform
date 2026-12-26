@@ -26,6 +26,10 @@ struct bench : sc_core::sc_module
     port master{"master"}, ras{"ras"};
     tlm_utils::simple_target_socket<bench, DEFAULT_TLM_BUSWIDTH> ram{"ram"};
     host_ni710ae_apu_gate fixed{"fixed"};
+    host_ni710ae_apu_gate si{"si"};
+    port si_cpu{"si_cpu"};
+    tlm_utils::simple_target_socket<bench, DEFAULT_TLM_BUSWIDTH> si_ram{"si_ram"};
+    unsigned si_invalidations = 0;
     port cpu{"cpu"};
     tlm_utils::simple_target_socket<bench, DEFAULT_TLM_BUSWIDTH> memory{"memory"};
     std::array<unsigned char, 8192> bytes{};
@@ -52,6 +56,15 @@ struct bench : sc_core::sc_module
         fixed.initiator_socket.bind(memory);
         memory.register_get_direct_mem_ptr(this, &bench::get_dmi);
         cpu.register_invalidate_direct_mem_ptr(this, &bench::invalidate);
+        si.p_nci = "nci_3";
+        si.p_apu_offset = 0x1d000u;
+        si.p_apuid = 32;
+        si.p_secure_atu_dmi = true;
+        si_cpu.bind(si.target_socket);
+        si.initiator_socket.bind(si_ram);
+        si_ram.register_b_transport(this, &bench::receive);
+        si_ram.register_get_direct_mem_ptr(this, &bench::get_dmi);
+        si_cpu.register_invalidate_direct_mem_ptr(this, &bench::invalidate_si);
         nci[3].fmu_error_socket.bind(fmu.error_socket);
         ras.bind(fmu.target_socket);
     }
@@ -65,6 +78,7 @@ struct bench : sc_core::sc_module
         return true;
     }
 
+    void invalidate_si(sc_dt::uint64, sc_dt::uint64) { ++si_invalidations; }
     void invalidate(sc_dt::uint64, sc_dt::uint64) { ++invalidations; }
 
     void receive(tlm::tlm_generic_payload& tx, sc_core::sc_time&)
@@ -263,6 +277,18 @@ struct bench : sc_core::sc_module
         sc_core::sc_start(1, sc_core::SC_NS);
         EXPECT_EQ(invalidations, 3u);
         EXPECT_FALSE(grant(pas::Secure));
+        // Before APU enablement, access() also verifies the DMI hint is clear.
+        EXPECT_EQ(access(si_cpu, rd, address), 0xa5a5a5a5u);
+        region(0, 0, 2, true, 1, 0x0a20); // Secure RW, requester 32
+        access(cfg, wr, a + 0xff8, 5);
+        space.value = pas::NonSecure;
+        EXPECT_FALSE(si_cpu->get_direct_mem_ptr(probe, dmi));
+        space.value = pas::Secure;
+        EXPECT_TRUE(si_cpu->get_direct_mem_ptr(probe, dmi));
+        region(1, 1, 1, false, 1, 0x0220); // Second page loses write permission.
+        sc_core::sc_start(1, sc_core::SC_NS);
+        EXPECT_EQ(si_invalidations, 1u);
+        EXPECT_FALSE(si_cpu->get_direct_mem_ptr(probe, dmi));
         probe.clear_extension<gs::QemuMemTxSpaceTlmExtension>();
     }
 };

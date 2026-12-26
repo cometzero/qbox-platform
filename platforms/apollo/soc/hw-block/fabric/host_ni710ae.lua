@@ -99,6 +99,17 @@ function ni.connect(ctx, platform)
         end
     end
 
+    -- SI can cache only the HIPC backing store, and only with a forced
+    -- Secure ATU output and read/write permission at both NI endpoints.
+    local hipc = platform.host_ap_bl2_header_sram
+    if hipc and platform.host_si_atu.translation_socket and ctx.options.atu_dmi and ctx.options.host_memory_dmi then
+        local ram = hipc.target_socket
+        platform.host_si_atu.secure_dmi_window = {ram.address, ram.address + ram.size - 1}
+        platform.host_si_atu.enable_dmi = true
+        platform.ni_si_smd_ap_expansion.secure_atu_dmi = true
+        platform.ni_si_peripheral_peripherals.secure_atu_dmi = true
+    end
+
     -- The host-side targets for UARTs, watchdogs, SID and timers live in
     -- the AP peripheral decoder, alongside the existing GIC and SRAM bridges.
     bridge(platform, "system_to_ap_uart_wdog", "system_router", "ap_router", 0x1a400000, 0xb0000, 0)

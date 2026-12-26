@@ -28,7 +28,7 @@ class host_ni710ae_apu_gate : public sc_core::sc_module
         return true;
     }
 
-    bool allowed(tlm::tlm_generic_payload& trans)
+    bool allowed(tlm::tlm_generic_payload& trans, bool* dmi_candidate = nullptr)
     {
         trans.set_dmi_allowed(false);
         if (!trans.get_data_ptr() || !trans.get_data_length() || (!trans.is_read() && !trans.is_write())) {
@@ -48,21 +48,21 @@ class host_ni710ae_apu_gate : public sc_core::sc_module
                 requester = extension->get_context().requester_id;
         }
         const int secure = p_output_secure == -1 ? ni710ae_security(trans) : p_output_secure.get_value();
-        return m_policy->permits(p_apu_offset, requester, secure, trans);
+        return m_policy->permits(p_apu_offset, requester, secure, trans, dmi_candidate);
     }
 
 public:
     cci::cci_param<std::string> p_nci;
     cci::cci_param<uint32_t> p_apu_offset;
     cci::cci_param<int> p_apuid, p_output_secure;
-    cci::cci_param<bool> p_dual_pas_dmi;
+    cci::cci_param<bool> p_dual_pas_dmi, p_secure_atu_dmi;
     tlm_utils::simple_target_socket<host_ni710ae_apu_gate, DEFAULT_TLM_BUSWIDTH> target_socket;
     tlm_utils::simple_initiator_socket<host_ni710ae_apu_gate, DEFAULT_TLM_BUSWIDTH> initiator_socket;
 
     explicit host_ni710ae_apu_gate(sc_core::sc_module_name name)
         : sc_core::sc_module(name), p_nci("nci", ""), p_apu_offset("apu_offset", 0),
           p_apuid("apuid", -1), p_output_secure("output_secure", -1),
-          p_dual_pas_dmi("dual_pas_dmi", false),
+          p_dual_pas_dmi("dual_pas_dmi", false), p_secure_atu_dmi("secure_atu_dmi", false),
           target_socket("target_socket"), initiator_socket("initiator_socket")
     {
         initiator_socket.register_invalidate_direct_mem_ptr(this, &host_ni710ae_apu_gate::invalidate_direct_mem_ptr);
@@ -77,18 +77,22 @@ public:
     {
         if (!resolve_policy())
             SC_REPORT_FATAL(name(), "Invalid NI-710AE APU, requester ID or output security");
-        if (p_dual_pas_dmi) {
+        if (p_dual_pas_dmi || p_secure_atu_dmi) {
             p_apuid.lock();
             p_apu_offset.lock();
         }
         p_dual_pas_dmi.lock();
+        p_secure_atu_dmi.lock();
     }
 
     void b_transport(tlm::tlm_generic_payload& trans, sc_core::sc_time& delay)
     {
-        if (allowed(trans)) {
+        // Before BL2 programs the APU, ordinary transfers are possible but
+        // the gate cannot grant a mapping. Suppress per-word DMI retries.
+        bool candidate = false;
+        if (allowed(trans, &candidate)) {
             initiator_socket->b_transport(trans, delay);
-            if (!p_dual_pas_dmi || p_apuid < 0)
+            if (!candidate || (!p_dual_pas_dmi && !p_secure_atu_dmi) || p_apuid < 0)
                 trans.set_dmi_allowed(false);
         }
     }
@@ -104,14 +108,16 @@ public:
 
     void invalidate_direct_mem_ptr(sc_dt::uint64 start, sc_dt::uint64 end)
     {
-        if (p_dual_pas_dmi)
+        if (p_dual_pas_dmi || p_secure_atu_dmi)
             target_socket->invalidate_direct_mem_ptr(start, end);
     }
 
     bool get_direct_mem_ptr(tlm::tlm_generic_payload& trans, tlm::tlm_dmi& dmi)
     {
         trans.set_dmi_allowed(false);
-        if (!p_dual_pas_dmi || p_apuid < 0 || !m_policy || ni710ae_security(trans) < 0 ||
+        const int secure = ni710ae_security(trans);
+        if (p_apuid < 0 || !m_policy || secure < 0 ||
+            (p_secure_atu_dmi ? secure != 1 : !p_dual_pas_dmi) ||
             (!trans.is_read() && !trans.is_write()))
             return false;
 
@@ -119,7 +125,7 @@ public:
         const auto addr = trans.get_address();
         if (!initiator_socket->get_direct_mem_ptr(trans, grant) || !grant.is_read_write_allowed() ||
             !grant.get_dmi_ptr() || addr < grant.get_start_address() || addr > grant.get_end_address() ||
-            !m_policy->grant_dmi(p_apu_offset, p_apuid, grant, *target_socket.operator->()))
+            !m_policy->grant_dmi(p_apu_offset, p_apuid, p_secure_atu_dmi, grant, *target_socket.operator->()))
             return false;
         dmi = grant;
         return true;

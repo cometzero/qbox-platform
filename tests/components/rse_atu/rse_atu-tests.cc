@@ -675,6 +675,33 @@ TEST(RseAtuTest, AppliesOutputSecurityOnEachPathAndRestoresIncomingContext)
     txn.clear_extension(&untagged);
 }
 
+TEST(RseAtuTest, SecureDmiRequiresForcedPasAndContainedPhysicalGrant)
+{
+    rse_atu dut("si_atu");
+    TestMemory memory("hipc");
+    dut.initiator_socket.bind(memory.target_socket);
+    dut.p_enable_dmi = true;
+    const uint64_t end = HOST_PHYSICAL_BASE + TEST_REGION_SIZE - 1;
+    dut.p_secure_dmi_window = std::vector<uint64_t>{HOST_PHYSICAL_BASE, end};
+    program_region0(dut, HOST_LOGICAL_BASE, HOST_PHYSICAL_BASE, TEST_REGION_SIZE);
+    tlm::tlm_generic_payload tx;
+    tx.set_read();
+    tx.set_address(HOST_LOGICAL_BASE);
+    tx.set_data_length(4);
+    tlm::tlm_dmi dmi;
+    constexpr auto secure = (2u << 14) | (2u << ATUROBA_AXPROT1_OFF);
+    for (auto roba : {0u, 2u << 14, 2u << ATUROBA_AXPROT1_OFF, secure | (1u << ATUROBA_AXPROT1_OFF)}) {
+        write32(dut, ATUROBA0, roba);
+        EXPECT_FALSE(dut.translation_get_direct_mem_ptr(tx, dmi));
+    }
+    write32(dut, ATUROBA0, secure);
+    ASSERT_TRUE(dut.translation_get_direct_mem_ptr(tx, dmi));
+    EXPECT_EQ(memory.seen_space, gs::QemuSecuritySpace::Secure);
+    EXPECT_EQ(dmi.get_start_address(), HOST_LOGICAL_BASE);
+    dut.p_secure_dmi_window = std::vector<uint64_t>{HOST_PHYSICAL_BASE, end - 4096};
+    EXPECT_FALSE(dut.translation_get_direct_mem_ptr(tx, dmi));
+}
+
 TEST(RseAtuTest, GrantsTranslatedDmiForEnabledRegion)
 {
     rse_atu dut("rse_atu_dmi");

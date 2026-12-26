@@ -13,6 +13,7 @@
 #include <limits>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include <cci_configuration>
 #include <module_factory_registery.h>
@@ -745,6 +746,7 @@ public:
     cci::cci_param<uint32_t> p_build_config;
     cci::cci_param<uint32_t> p_permitted_security_domains;
     cci::cci_param<bool> p_enable_dmi;
+    cci::cci_param<std::vector<uint64_t>> p_secure_dmi_window;
     initiator_socket_type initiator_socket;
     target_socket_type target_socket;
     target_socket_type translation_socket;
@@ -759,6 +761,7 @@ public:
         , p_build_config("build_config", 0x000000c5)
         , p_permitted_security_domains("permitted_security_domains", 0xf)
         , p_enable_dmi("enable_dmi", false)
+        , p_secure_dmi_window("secure_dmi_window", std::vector<uint64_t>{})
         , initiator_socket("initiator_socket")
         , target_socket("target_socket")
         , translation_socket("translation_socket")
@@ -783,6 +786,8 @@ public:
     {
         return access(trans, true) ? trans.get_data_length() : 0;
     }
+
+    void end_of_elaboration() override { p_secure_dmi_window.lock(); }
 
     void translation_b_transport(tlm::tlm_generic_payload& trans, sc_core::sc_time& delay)
     {
@@ -819,6 +824,14 @@ public:
         }
 
         const auto roba = region_roba(info.region);
+        // A pointer shared across input PAS is safe only if the ATU forces
+        // both output bits for the entire lifetime of the translation.
+        const auto& window = p_secure_dmi_window.get_value();
+        if (!window.empty() && (window.size() != 2 ||
+            ((roba >> ATUROBA_AXNSE_OFF) & 3) != ATU_ROBA_SET_0 ||
+            ((roba >> ATUROBA_AXPROT1_OFF) & 3) != ATU_ROBA_SET_0 ||
+            info.physical < window[0] || info.physical > window[1]))
+            return false;
         if ((p_permitted_security_domains.get_value() & 0xf) != 0xf &&
             (((roba >> ATUROBA_AXNSE_OFF) & 3) == ATU_ROBA_PASSTHROUGH ||
              ((roba >> ATUROBA_AXPROT1_OFF) & 3) == ATU_ROBA_PASSTHROUGH)) {
@@ -836,6 +849,8 @@ public:
 
         const uint64_t downstream_start = dmi_data.get_start_address();
         const uint64_t downstream_end = dmi_data.get_end_address();
+        if (!window.empty() && (downstream_start < window[0] || downstream_end > window[1]))
+            return false;
         const bool negative_offset = offset_is_negative(info.offset);
         uint64_t logical_start = 0;
         uint64_t logical_end = 0;

@@ -627,17 +627,17 @@ public:
         return m_cfg2.has_apu(base);
     }
 
-    bool grant_dmi(uint32_t base, int requester, const tlm::tlm_dmi& dmi,
+    bool grant_dmi(uint32_t base, int requester, bool secure_only, const tlm::tlm_dmi& dmi,
                    tlm::tlm_bw_direct_mem_if& client) override
     {
         std::lock_guard<std::mutex> lock(m_cfg2_mutex);
         if (!(m_cfg2.control(base) & APU_CTLR_ENABLE) || m_dmi_invalidation_pending)
             return false;
 
-        // A QEMU RAM mapping serves both directions and both Secure and Non-secure accesses.
-        constexpr unsigned required = APU_S_READ | APU_NS_READ | APU_S_WRITE | APU_NS_WRITE;
+        const unsigned required = APU_S_READ | APU_S_WRITE |
+            (secure_only ? 0 : APU_NS_READ | APU_NS_WRITE);
         for (auto page = dmi.get_start_address() >> 12; page <= (dmi.get_end_address() >> 12); ++page) {
-            if (m_cfg2.permissions(base, page << 12, requester) != required)
+            if ((m_cfg2.permissions(base, page << 12, requester) & required) != required)
                 return false;
         }
         if (p_trace && m_trace_count < p_trace_limit) {
@@ -649,7 +649,8 @@ public:
         return true;
     }
 
-    bool permits(uint32_t base, int requester, int secure, tlm::tlm_generic_payload& trans) override
+    bool permits(uint32_t base, int requester, int secure, tlm::tlm_generic_payload& trans,
+                 bool* dmi_candidate) override
     {
         const auto addr = trans.get_address();
         const auto len = trans.get_data_length();
@@ -657,7 +658,9 @@ public:
         {
             std::lock_guard<std::mutex> lock(m_cfg2_mutex);
             control = m_cfg2.control(base);
-            if (!(control & 1))
+            if (dmi_candidate)
+                *dmi_candidate = control & APU_CTLR_ENABLE;
+            if (!(control & APU_CTLR_ENABLE))
                 return true;
             if (secure >= 0 && len && uint64_t(len - 1) <= UINT64_MAX - addr) {
                 const uint32_t required = (trans.is_read() ? APU_NS_READ : APU_NS_WRITE) << secure;
