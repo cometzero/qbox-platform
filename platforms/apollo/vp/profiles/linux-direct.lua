@@ -105,9 +105,6 @@ return function(ctx)
         end
     end
     bind_local(platform)
-    if options.smmu_backend == "systemc-mmu720ae" then
-        platform.ap_gpex_0.bus_master = {bind = "&ap_smmu_lti00.upstream_socket"}
-    end
 
     local function required(name)
         local path = ctx.getenv_or(name, "")

@@ -39,6 +39,7 @@ return function(options)
 
         if options.smmu_backend == "systemc-mmu720ae" then
             targets[#targets + 1] = "&ap_smmu_0.reset"
+            targets[#targets + 1] = "&ap_smmu_pmcg.reset"
         end
 
         for i=0,5 do

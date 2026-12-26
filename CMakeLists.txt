@@ -255,6 +255,7 @@ set(QBOX_APOLLO_REQUIRED_TARGETS
     arm_smmuv3
     smmuv3
     mmu720ae
+    mmu720ae_pmcg
     reset_gpio
     pl031
     qemu_pl061

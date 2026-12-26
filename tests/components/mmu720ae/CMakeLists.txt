@@ -12,3 +12,8 @@ add_executable(mmu720ae-tbu-tests mmu720ae-tbu-tests.cc)
 target_link_libraries(mmu720ae-tbu-tests PRIVATE gtest gmock mmu720ae ${TARGET_LIBS})
 add_test(NAME mmu720ae-tbu-tests COMMAND mmu720ae-tbu-tests)
 set_tests_properties(mmu720ae-tbu-tests PROPERTIES TIMEOUT 20)
+
+add_executable(mmu720ae-pmcg-tests mmu720ae-pmcg-tests.cc)
+target_link_libraries(mmu720ae-pmcg-tests PRIVATE gtest gmock mmu720ae_pmcg ${TARGET_LIBS})
+add_test(NAME mmu720ae-pmcg-tests COMMAND mmu720ae-pmcg-tests)
+set_tests_properties(mmu720ae-pmcg-tests PROPERTIES TIMEOUT 20)

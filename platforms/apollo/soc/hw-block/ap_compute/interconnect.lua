@@ -116,11 +116,7 @@ function interconnect.enable_ap_router(ctx, platform)
     end
 
     if platform.ap_gpex_0 ~= nil then
-        if options.smmu_backend == "systemc-mmu720ae" then
-            platform.ap_gpex_0.bus_master = {
-                bind = "&ap_smmu_lti00.upstream_socket";
-            }
-        else
+        if options.smmu_backend ~= "systemc-mmu720ae" then
             platform.ap_gpex_0.bus_master = {
                 bind = "&ap_router.target_socket";
             }

@@ -19,6 +19,7 @@ local AP_GIC_ITS_BASE = 0x20840000
 local AP_GIC_VIEW0_DIST_SIZE = 0x00080000
 local AP_GIC_VIEW0_REDIST_SIZE = 0x00040000
 local AP_GIC_ITS_SIZE = 0x00040000
+local AP_SMMU_PMCG_SPI = 64
 local AP_SMMU_EVENT_SPI = 65
 local AP_SMMU_PAMAX = 52
 local AP_SMMU_SID_SIZE = 32
@@ -357,6 +358,7 @@ local function ap_smmu_component(ctx)
             target_socket = {
                 address = AP_SMMU_BASE;
                 size = AP_SMMU_SIZE;
+                priority = 1; -- PMCG subregions take priority.
                 bind = "&system_router.initiator_socket";
             };
             dma = {bind = "&system_router.target_socket"};
@@ -386,6 +388,22 @@ function system.define_iommu(ctx, platform)
     assert(platform.ap_smmu_0 == nil, "duplicate AP SMMU")
     platform.ap_smmu_0 = ap_smmu_component(ctx)
     if options.smmu_backend == "systemc-mmu720ae" then
+        -- TCU then ACE1, ACE2, LTI00, LTI01, LTI02 in SID-high order.
+        local pmcg = {
+            moduletype = "mmu720ae_pmcg";
+            irq = {bind = "&ap_gic.spi_in_" .. AP_SMMU_PMCG_SPI};
+            downstream_2 = {bind = "&ap_smmu_lti00.upstream_socket"};
+        }
+        for i = 0, 5 do
+            local offset = i == 0 and 0x30000 or 0x120000 + (i - 1) * 0x80000
+            pmcg["regs_" .. i] = {
+                address = AP_SMMU_BASE + offset;
+                size = 0x20000; -- Configuration and relocated counter pages.
+                bind = "&ap_router.initiator_socket";
+            }
+        end
+        platform.ap_smmu_pmcg = pmcg
+        platform.ap_gpex_0.bus_master = {bind = "&ap_smmu_pmcg.upstream_2"}
         assert(platform.ap_smmu_lti00 == nil, "duplicate AP SMMU TBU")
         platform.ap_smmu_lti00 = {
             moduletype = "smmuv3_tbu";
