@@ -947,7 +947,16 @@ through a SystemC delta synchronizer, and TF-A publishes CPER records through
 the backed `0xFFA00000` buffer and notification SPI 89. Uncontainable errors
 populate the SI0-visible per-core RAS records at cluster-utility offset
 `0x010A0000` and assert cluster IRQs 325, 327, 329, or 331 until SCP-firmware
-clears the status. Run the product qualification with:
+clears the status. SCP reads the upper byte of the low ERRSTATUS word at
+offset 0x13 while preparing CPER. The register window accepts aligned 1, 2,
+4 and 8 byte reads and retains 4 and 8 byte writes. In parallel with the
+cluster IRQ, libqemu delivers a physical SError to the AP. The Cfg2
+firmware routes it to EL3, where TF-A requests a warm reset via SCMI.
+The core RAM pseudo-fault countdown uses a functional 1 GHz time base.
+The Cfg2 pytest case holds a temporary CPU latency QoS request while the
+countdown runs, since powering off the core resets its timer. It requires
+a new U-Boot banner, Linux boot and login after the fatal injection.
+Run the product qualification with:
 
 ```bash
 ./run_test.sh --machine apollo-qvp --test-profile ras_cpu
@@ -969,8 +978,8 @@ Run the SI0 SSU and FMU integration diagnostics with:
 ```
 
 The diagnostics exercise the SSU safety-state sequence, System FMU software
-injection and fault upgrade, eleven GIC/MHU device FMUs, and six NI-710AE
-FMUs. Device faults use the configured System FMU parent bank and record, so
+injection and fault upgrade, the SI GIC, ten MHU FMUs, the AP GIC FMU and
+six NI-710AE FMUs. Device faults use the configured System FMU parent bank and record, so
 the normal SCP-firmware root-first discovery and acknowledgement path is
 preserved.
 
@@ -997,19 +1006,33 @@ injection bit and preserves the existing enable, counter and threshold fields.
 `zena_ni710ae_fmu` models global CTLR0, per-node SMEN/SMINFO, RAS status
 priority/overflow and conditional W1C. ERI, FHI and CRI have independent enables
 and send level changes directly to the System FMU device input, including
-deassertion after ACK/reset. The six active instances advertise only their
-known FMU self-node; undescribed discovery slots remain reserved. The default
-critical vector is zero, and System-FMU threshold escalation is a separate
-policy. Optional `node_info` entries support explicit topology in component
-tests; they do not imply a complete Apollo interconnect topology.
+deassertion after ACK/reset. The Cfg2 SCP driver writes SMEN before selecting
+the FMU self-node in SMINFO. The six Cfg2 instances therefore start with
+`sminfo_reset=0x61` and `ctlr_reset=0x2101` (detection, corrected FHI and CRI).
+The platform uses the driver's `FMU_ENABLE_CRITICAL` mask (`0x3bfff`) for the
+critical vector. Mechanism 14 reports a corrected error. System FMU threshold
+escalation remains independent. These are functional settings inferred from
+the v2.3 firmware and FVP diagnostics. The component defaults remain SMINFO
+zero, CTLR0 one and a zero critical vector.
 
-Cold reset clears configuration and error records. The separate functional
+System FMU bank 1 follows the v2.3 SCP `si0_ramfw/config_fmu.c` routes.
+The self-node is the ERRGSR bit index. Undescribed slots remain reserved.
+
+| NI-710AE instance | Self-node | FHI | ERI | CRI |
+| --- | ---: | ---: | ---: | ---: |
+| AP cluster 0 | 11 | 1 | 2 | 3 |
+| AP cluster 1 | 11 | 16 | 17 | 18 |
+| AP cluster 2 | 11 | 31 | 32 | 33 |
+| AP cluster 3 | 11 | 46 | 47 | 48 |
+| System control | 20 | 66 | 67 | 68 |
+| SMD | 26 | 165 | 166 | 167 |
+
+Cold reset restores the configured defaults and clears error records. Functional
 reset preserves records and the record reset clears records independently.
 Full-system reset clears all six NI leaves before the System FMU. Independent
 physical reset-domain wiring, the full detector network, CRC/DLS/PING timing,
 and all physical input classifications remain outside this functional model.
-The new FHI positions between the existing ERI/CRI record pairs are an explicit
-QVP routing contract; their physical CSSFAULT pin assignment is not verified.
+The physical CSSFAULT pin assignment remains unverified.
 
 ## GIC-720AE and MHU-320AE functional AE support
 
@@ -1019,6 +1042,23 @@ FMU bank 1 records 77 (ERI) and 78 (CRI). The Linux direct profile omits
 these SI routes. CMN SRA summaries use bank 1. The R82AE external RAS
 pages for CL0 and CL1 use bank 3, with shared complex records and private
 core records. PFG delays model event ordering only.
+
+The SI GICT drives System FMU bank 4 inputs 201 (FHI) and 202 (ERI).
+Both inputs reach CL0 via Root FMU record 7 (FHI). The SSU observes
+ERRN for the corrected fault and ERRC for the uncorrected fault.
+This models the Cfg2 FVP observations at the two interfaces. Clearing
+the FMU while the GICT still asserts a pin re-latches the fault. The
+GIC leaf FMU uses separate inputs 203 and 204.
+
+Only the SI wrapper enables `ras_cfg2_diagnostics`. For SPI UE injection
+it retains a separate diagnostic latch across GICT acknowledgement.
+When both notifications are enabled for one UE, only ERI reaches the
+System FMU for that record. A concurrent CE still drives FHI.
+Secure View0 exposes the latch in the ICERRR bank expected by the Cfg2
+SCP firmware's FVP workaround (SPI ID 0 uses ICERRR2 bit 0). Write one
+to clear that bit. This bank shift applies only to diagnostic status.
+For the row-zero GICR_ERRINSR double-bit diagnostic, ERR8MISC0 bit 7
+identifies SGI generation. This functional model omits RAM timing.
 
 
 The GIC multiview component implements SPI and SGI/PPI error containment,
@@ -1050,10 +1090,13 @@ Software ERRINS does not fabricate a separate FMU protection event.
 `zena_device_fmu` distinguishes the twelve-record GIC and six-record MHU
 profiles. It models protection enable/criticality, software injection,
 Secure access, one-shot keys, record overflow, acknowledge and ERRUPDATE.
-The eleven SI0 leaf FMUs send fault levels to the System FMU, which relatches
-a cleared parent while a child remains asserted. Reset clears leaves before
-the parent. The container supports the optional multi-target binding used
-by this route.
+Cfg2 enables `irq_enabled_at_reset` on the SI GIC and ten MHU FMUs.
+Even leaf records start with CRI enabled and odd records with ERI enabled.
+The SCP firmware enables these interrupts explicitly on the AP GIC FMU.
+The eleven SI0 leaf FMUs send fault levels to System FMU bank 4, which
+relatches a cleared parent while a child remains asserted. Reset clears
+leaves before the parent. The container supports the optional multi-target
+binding used by this route.
 
 The active SCP MHU3 driver services the reserved AP/SI0 fast channel 32.
 `test mhu_fce` performs one transfer followed by three repeated transfers,
