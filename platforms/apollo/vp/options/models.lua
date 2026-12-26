@@ -71,6 +71,7 @@ return function(options, apollo_dir)
     options.sam_trace = options.getenv_or("QBOX_RDASPEN_SAM_TRACE", "false") == "true"
     options.sam_trace_limit = tonumber(options.getenv_or("QBOX_RDASPEN_SAM_TRACE_LIMIT", "64"))
     options.host_ppu_trace = options.getenv_or("QBOX_RDASPEN_HOST_PPU_TRACE", "false") == "true"
+    options.ap_ppu_trace_off_lock = options.getenv_bool_or("QBOX_APOLLO_AP_PPU_TRACE_OFF_LOCK", false)
     options.host_ppu_trace_limit = tonumber(options.getenv_or("QBOX_RDASPEN_HOST_PPU_TRACE_LIMIT", "64"))
     options.mhu_trace = options.getenv_or("QBOX_RDASPEN_MHU_TRACE", "false") == "true"
     options.mhu_trace_limit = tonumber(options.getenv_or("QBOX_RDASPEN_MHU_TRACE_LIMIT", "256"))

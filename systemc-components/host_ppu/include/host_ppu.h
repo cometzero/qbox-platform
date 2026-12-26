@@ -56,6 +56,7 @@ class host_ppu : public sc_core::sc_module
     std::vector<bool> m_active_inputs;
     std::array<uint8_t, REG_BYTES> m_regs{};
     unsigned int m_trace_count = 0;
+    bool m_tracing_off_lock = false;
     struct pending_power_transition {
         bool power_on;
         uint32_t final_status;
@@ -89,6 +90,7 @@ class host_ppu : public sc_core::sc_module
         m_regs.fill(0);
         store32(PPU_IMR, 0x3f);
         m_sleeping = m_warm_pending = false;
+        m_tracing_off_lock = false;
         store32(PPU_PWSR, p_initial_power_status.get_value() & PPU_POWER_MASK);
     }
 
@@ -98,6 +100,11 @@ class host_ppu : public sc_core::sc_module
         case PPU_PWPR:
         {
             const uint32_t previous_status = load32(PPU_PWSR);
+            // Cluster idle also locks cores that have already powered down.
+            if ((value & PPU_OFF_LOCK_ENABLE) && power_status_is_on(previous_status) &&
+                p_trace_off_lock.get_value()) {
+                m_tracing_off_lock = true;
+            }
             uint32_t status = load32(PPU_PWSR);
             const bool power_dynamic = (value & PPU_POWER_DYN_ENABLE) != 0;
             const bool op_dynamic = (value & PPU_OP_DYN_ENABLE) != 0;
@@ -346,6 +353,9 @@ class host_ppu : public sc_core::sc_module
     void write_power_on_reset(bool asserted)
     {
         trace_signal("power-on-reset", asserted);
+        if (!asserted) {
+            m_tracing_off_lock = false;
+        }
         if (power_on_reset.size() != 0) {
             power_on_reset->write(asserted);
         }
@@ -359,9 +369,15 @@ class host_ppu : public sc_core::sc_module
         }
     }
 
+    bool tracing() const
+    {
+        return (p_trace.get_value() || m_tracing_off_lock) &&
+               m_trace_count < p_trace_limit.get_value();
+    }
+
     void trace_signal(const char* event, bool asserted)
     {
-        if (!p_trace.get_value() || m_trace_count >= p_trace_limit.get_value()) {
+        if (!tracing()) {
             return;
         }
 
@@ -405,7 +421,7 @@ class host_ppu : public sc_core::sc_module
 
     void trace_access(tlm::tlm_generic_payload& trans, uint64_t offset, unsigned int len, bool debug)
     {
-        if (!p_trace.get_value() || m_trace_count >= p_trace_limit.get_value()) {
+        if (!tracing()) {
             return;
         }
 
@@ -420,8 +436,12 @@ class host_ppu : public sc_core::sc_module
                   << (trans.get_command() == tlm::TLM_READ_COMMAND ? "read" : "write")
                   << " offset=0x" << std::hex << offset
                   << " len=0x" << len
-                  << " value=0x" << value
-                  << std::dec << std::endl;
+                  << " value=0x" << value;
+        if (m_tracing_off_lock && offset == PPU_UNLK && trans.is_write() &&
+            len == sizeof(value) && (value & 1)) {
+            std::cerr << " pwsr=0x" << load32(PPU_PWSR);
+        }
+        std::cerr << std::dec << std::endl;
     }
 
 public:
@@ -430,6 +450,7 @@ public:
     cci::cci_param<bool> p_enable_powerdown;
     cci::cci_param<unsigned int> p_num_active_inputs;
     cci::cci_param<bool> p_trace;
+    cci::cci_param<bool> p_trace_off_lock;
     cci::cci_param<unsigned int> p_trace_limit;
     cci::cci_param<uint32_t> p_initial_power_status;
     cci::cci_param<bool> p_assert_power_on_reset;
@@ -455,6 +476,7 @@ public:
         , p_enable_powerdown("enable_powerdown", false)
         , p_num_active_inputs("num_active_inputs", 0)
         , p_trace("trace", false)
+        , p_trace_off_lock("trace_off_lock", false)
         , p_trace_limit("trace_limit", 64)
         , p_initial_power_status("initial_power_status", 0x00000000)
         , p_assert_power_on_reset("assert_power_on_reset", false)

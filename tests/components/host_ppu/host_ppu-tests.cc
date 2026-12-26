@@ -133,6 +133,28 @@ TEST(HostPpuTest, PowerPolicyWriteUpdatesPowerStatus)
     EXPECT_EQ(read32(dut, PPU_PWSR) & 0xfu, 0x0u);
 }
 
+TEST(HostPpuTest, OffLockTraceReservesBudgetForShutdown)
+{
+    auto broker = cci::cci_get_global_broker(cci::cci_originator("trace_test"));
+    broker.set_preset_cci_value("locked_ppu.trace_off_lock", cci::cci_value(true));
+    broker.set_preset_cci_value("locked_ppu.trace_limit", cci::cci_value(3u));
+    host_ppu dut("locked_ppu");
+    testing::internal::CaptureStderr();
+    write32(dut, PPU_PWPR, PPU_PWPR_DYNAMIC_EN | PPU_PWPR_OFF_LOCK_EN);
+    write32(dut, PPU_UNLK, 1);
+    write32(dut, PPU_PWPR, 8);
+    write32(dut, PPU_PWPR, PPU_PWPR_DYNAMIC_EN);
+    read32(dut, PPU_PWSR);
+    write32(dut, PPU_PWPR, PPU_PWPR_DYNAMIC_EN | PPU_PWPR_OFF_LOCK_EN);
+    read32(dut, PPU_PWSR);
+    write32(dut, PPU_UNLK, 1);
+    read32(dut, PPU_PWSR);
+    EXPECT_EQ(testing::internal::GetCapturedStderr(),
+              "locked_ppu write offset=0x0 len=0x4 value=0x1100\n"
+              "locked_ppu read offset=0x8 len=0x4 value=0x108\n"
+              "locked_ppu write offset=0x1c len=0x4 value=0x1 pwsr=0x108\n");
+}
+
 TEST(HostPpuTest, EmulatorRegisterIsWritable)
 {
     host_ppu dut("host_ppu_pmer");

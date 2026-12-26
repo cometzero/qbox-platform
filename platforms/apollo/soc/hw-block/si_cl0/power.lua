@@ -215,6 +215,7 @@ function module.create(ctx, _runtime)
                     moduletype = "host_ppu";
                     initial_power_status = 0x0;
                     trace = host_ppu_trace;
+                    trace_off_lock = cpu_active and ctx.options.ap_ppu_trace_off_lock or false;
                     trace_limit = host_ppu_trace_limit;
                     enable_powerdown = cpu_active;
                     irq = {bind = "&si_cl0_gic.spi_in_" .. (SI_CL0_AP_CORE0_PPU_SPI + SI_CL0_AP_PPU_IRQ_STRIDE * cluster + core)};

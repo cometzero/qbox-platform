@@ -62,6 +62,7 @@ function config.create(apollo_dir)
             dma350_trace_limit = 64;
             dma350_trace_filter = "all";
             host_ppu_trace = false;
+            ap_ppu_trace_off_lock = false;
             host_ppu_trace_limit = 64;
             integrity_checker_trace = false;
             integrity_checker_trace_limit = 64;
