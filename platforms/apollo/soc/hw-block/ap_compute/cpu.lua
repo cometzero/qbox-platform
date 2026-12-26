@@ -6,6 +6,7 @@ local AP_ARCH_TIMER_NON_SECURE_INTID = 16 + 14
 local AP_ARCH_TIMER_HYP_INTID = 16 + 10
 local AP_GIC_MAINTENANCE_INTID = 25
 local AP_PMU_INTID = 23
+local AP_SPE_INTID = 21
 local AP_RAS_FAULT_INTID = 17
 
 local cpu = {}
@@ -44,6 +45,7 @@ function cpu.define(ctx, platform)
                     bind = "&ap_gic.ppi_in_cpu_" .. i .. "_" .. AP_GIC_MAINTENANCE_INTID;
                 };
                 pmu_interrupt = {bind = "&ap_gic.ppi_in_cpu_" .. i .. "_" .. AP_PMU_INTID};
+                spe_interrupt = {bind = "&ap_gic.ppi_in_cpu_" .. i .. "_" .. AP_SPE_INTID};
                 ras_fault_interrupt = {
                     bind = "&ap_cpu_ras_fault_sync_" .. i .. ".signal_in";
                 };
@@ -63,6 +65,9 @@ function cpu.define(ctx, platform)
                 requester_id = i;
             }
             assert(platform["ap_cpu_" .. tostring(i)] == nil, "duplicate Apollo object")
+            if i == 0 then
+                cpu.dsu_interrupt = {bind = "&ap_gic.spi_in_184"}
+            end
             platform["ap_cpu_" .. tostring(i)] = cpu
             assert(platform["ap_cpu_counter_mirror_" .. tostring(i)] == nil, "duplicate Apollo object")
             platform["ap_cpu_counter_mirror_" .. tostring(i)] = {

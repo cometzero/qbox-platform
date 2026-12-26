@@ -85,6 +85,8 @@ public:
     QemuInitiatorSignalSocket irq_timer_sec_out;
     QemuInitiatorSignalSocket irq_maintenance_out;
     QemuInitiatorSignalSocket irq_pmu_out;
+    QemuInitiatorSignalSocket irq_spe_out;
+    QemuInitiatorSignalSocket irq_dsu_out;
     QemuInitiatorSignalSocket ras_fault_interrupt;
     QemuInitiatorSignalSocket ras_uncontainable_interrupt;
     cpu_arm_cortexA720AE(const sc_core::sc_module_name& name, sc_core::sc_object* o)
@@ -123,6 +125,8 @@ public:
         , irq_timer_sec_out("irq_timer_sec_out")
         , irq_maintenance_out("gicv3_maintenance_interrupt")
         , irq_pmu_out("pmu_interrupt")
+        , irq_spe_out("spe_interrupt")
+        , irq_dsu_out("dsu_interrupt")
         , ras_fault_interrupt("ras_fault_interrupt")
         , ras_uncontainable_interrupt("ras_uncontainable_interrupt")
     {
@@ -178,6 +182,8 @@ public:
         irq_timer_sec_out.init(m_dev, 3);
         irq_maintenance_out.init_named(m_dev, "gicv3-maintenance-interrupt", 0);
         irq_pmu_out.init_named(m_dev, "pmu-interrupt", 0);
+        irq_spe_out.init_named(m_dev, "spe-interrupt", 0);
+        irq_dsu_out.init_named(m_dev, "dsu-interrupt", 0);
         ras_fault_interrupt.init_named(m_dev, "ras-fault-interrupt", 0);
         ras_uncontainable_interrupt.init_named(
             m_dev, "ras-uncontainable-interrupt", 0);
