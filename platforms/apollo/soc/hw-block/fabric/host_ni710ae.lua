@@ -109,6 +109,24 @@ function ni.connect(ctx, platform)
     local ap = gated_view(platform, "ni_ap_direct", 0, peripheral, "ap_router")
     -- The direct Cortex-A720AE port has a fixed APUID and only Secure/Non-secure PAS.
     platform.ni_ap_direct_peripherals.dual_pas_dmi = ctx.options.host_memory_dmi
+    local cmn = platform.si_cl0_cmn_cyprus
+    if cmn and ctx.options.enable_ap_cpus then
+        cmn.ap_socket = {
+            address = 0x100000000; size = 0x10000000; priority = 0;
+            bind = "&ap_router.initiator_socket";
+        }
+        cmn.pmu_irq = {bind = "&ap_gic.spi_in_17"}
+        local low = platform.host_ap_dram1.target_socket
+        local high = platform.host_ap_dram2.target_socket
+        cmn.dma_origin = ctx.request_context.origin.ap_global_peripheral
+        cmn.dram_in = {
+            address = low.address; size = low.size; priority = 0;
+            aliases = {dram2 = {address = high.address; size = high.size}};
+            relative_addresses = false;
+            bind = "&ni_ap_direct.initiator_socket";
+        }
+        cmn.dram_out = {bind = "&ap_router.target_socket"}
+    end
     for i = 0, ctx.options.AP_NUM_CPUS - 1 do
         local cpu = platform["ap_cpu_" .. i]
         if cpu then cpu.mem.bind = ap end

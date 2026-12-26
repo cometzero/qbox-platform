@@ -48,7 +48,8 @@ uint64_t node(uint64_t type, uint64_t node_id, uint64_t logical_id)
 uint64_t access(host_cmn_cyprus& dut, uint64_t offset,
                 tlm::tlm_command command, uint64_t value = 0,
                 unsigned int len = sizeof(uint64_t),
-                tlm::tlm_response_status expected = tlm::TLM_OK_RESPONSE)
+                tlm::tlm_response_status expected = tlm::TLM_OK_RESPONSE,
+                bool from_ap = false)
 {
     tlm::tlm_generic_payload trans;
     auto data = value;
@@ -60,7 +61,10 @@ uint64_t access(host_cmn_cyprus& dut, uint64_t offset,
     trans.set_data_ptr(reinterpret_cast<unsigned char*>(&data));
 
     sc_core::sc_time delay = sc_core::SC_ZERO_TIME;
-    dut.b_transport(trans, delay);
+    if (from_ap)
+        dut.ap_transport(trans, delay);
+    else
+        dut.b_transport(trans, delay);
 
     EXPECT_EQ(trans.get_response_status(), expected);
     return data;
@@ -176,14 +180,15 @@ TEST(HostCmnCyprusTest, ExposesCfgmRootAndMxpDiscovery)
 
     EXPECT_EQ(read64(dut, 0), node(NODE_TYPE_CFG, 0, 0));
     EXPECT_EQ(read64(dut, CFGM_PERIPH_ID1), 0x30u);
-    EXPECT_EQ(read64(dut, CFGM_CHILD_INFO), 24u);
+    EXPECT_EQ(read64(dut, 0x8), 0x40000003eull);
+    EXPECT_EQ(read64(dut, CFGM_CHILD_INFO), (CFGM_CHILD_POINTER << 16) | 24u);
     EXPECT_EQ(read64(dut, CFGM_CHILD_POINTER), MXP_BASE);
     EXPECT_EQ(read64(dut, CFGM_CHILD_POINTER + (23 * sizeof(uint64_t))),
               MXP_BASE + (23 * NODE_STRIDE));
     EXPECT_EQ(read64(dut, MXP_BASE), node(NODE_TYPE_XP, 344, 23) |
                   (UINT64_C(4) << 48));
     EXPECT_EQ((read64(dut, MXP_BASE) >> 48) & 0xfu, 4u);
-    EXPECT_EQ(read64(dut, MXP_BASE + MXP_CHILD_INFO), 6u);
+    EXPECT_EQ(read64(dut, MXP_BASE + MXP_CHILD_INFO), (MXP_CHILD_POINTER << 16) | 6u);
 }
 
 TEST(HostCmnCyprusTest, ExposesApolloDiscoveryGraph)
@@ -286,6 +291,100 @@ TEST(HostCmnCyprusTest, ReportsAndClearsCmnFaults)
     EXPECT_EQ(fmu.levels[1], 0u);
 }
 
+TEST(HostCmnCyprusTest, AccumulatesDramMissAndFillOnlyWhileEnabled)
+{
+    host_cmn_cyprus dut("host_cmn_pmu");
+    struct Ram : sc_core::sc_module {
+        tlm_utils::simple_target_socket<Ram, DEFAULT_TLM_BUSWIDTH> socket;
+        explicit Ram(sc_core::sc_module_name name) : sc_module(name), socket("socket")
+        {
+            socket.register_b_transport(this, &Ram::transport);
+            socket.register_get_direct_mem_ptr(this, &Ram::grant);
+        }
+        bool grant(tlm::tlm_generic_payload& tx, tlm::tlm_dmi& dmi)
+        {
+            dmi.allow_read_write();
+            return tx.get_address() >= 0x80000000;
+        }
+        void transport(tlm::tlm_generic_payload& tx, sc_core::sc_time&)
+        {
+            tx.set_response_status(tx.get_address() ? tlm::TLM_OK_RESPONSE :
+                                                       tlm::TLM_ADDRESS_ERROR_RESPONSE);
+        }
+    } ram("ram");
+    dut.dram_out.bind(ram.socket);
+    dut.p_dma_origin = 0x1200;
+    auto map = [&](uint64_t addr, uint64_t origin, tlm::tlm_command cmd) {
+        tlm::tlm_generic_payload tx;
+        tx.set_command(cmd);
+        tx.set_address(addr);
+        RequestContextTlmExtension ext;
+        ext.get_context().origin_valid = true;
+        ext.get_context().origin_id = origin;
+        ext.set_access_path(RequestAccessPath::DMI);
+        tx.set_extension(&ext);
+        tlm::tlm_dmi dmi;
+        const bool granted = dut.dram_dmi(tx, dmi);
+        tx.clear_extension(&ext);
+        EXPECT_EQ(granted, addr >= 0x80000000);
+    };
+    auto ap_write = [&](uint64_t addr, uint64_t value, unsigned len = 4) {
+        access(dut, addr, tlm::TLM_WRITE_COMMAND, value, len, tlm::TLM_OK_RESPONSE, true);
+    };
+    auto dram = [&](uint64_t addr) {
+        tlm::tlm_generic_payload tx;
+        uint64_t data = 0;
+        tx.set_command(tlm::TLM_WRITE_COMMAND);
+        tx.set_address(addr);
+        tx.set_data_length(sizeof(data));
+        tx.set_streaming_width(sizeof(data));
+        tx.set_data_ptr(reinterpret_cast<unsigned char*>(&data));
+        sc_core::sc_time delay = sc_core::SC_ZERO_TIME;
+        dut.dram_transport(tx, delay);
+        EXPECT_EQ(tx.is_response_ok(), addr != 0);
+    };
+
+    const auto dtc = find_node(dut, 3);
+    const auto hn = find_node(dut, NODE_TYPE_HN_S);
+    const auto xp = read64(dut, CFGM_CHILD_POINTER + 5 * 8);
+    ASSERT_NE(dtc, 0u);
+    ASSERT_EQ(read64(dut, hn) >> 32, 7u);
+    write64(dut, hn + HNS_SAM_CONTROL, 0x98);
+    ap_write(hn + HNS_SAM_CONTROL, 0x55);
+    EXPECT_EQ(read64(dut, hn + HNS_SAM_CONTROL), 0x98u);
+
+    ap_write(dtc + 0xa00, 1);
+    ap_write(dtc + 0xda00, 0x41);
+    ap_write(xp + 0xa210, 0x212000100031ull, 8);
+    ap_write(hn + 0xd900, 0x0103);
+    dram(0);
+    dram(0x800001c0);
+    dram(0x800001c8);
+    EXPECT_EQ(read64(dut, xp + 0xa220), 0x10001u);
+    ap_write(dtc + 0xda00, 0);
+    dram(0x800003c0);
+    EXPECT_EQ(read64(dut, xp + 0xa220), 0x10001u);
+
+    ap_write(dtc + 0xda00, 0x41);
+    map(0x1c0, 0x1200, tlm::TLM_IGNORE_COMMAND);
+    map(0x800005c0, 0x1201, tlm::TLM_IGNORE_COMMAND);
+    map(0x800005c0, 0x1200, tlm::TLM_READ_COMMAND);
+    EXPECT_EQ(read64(dut, xp + 0xa220), 0x10001u);
+    map(0x800005c0, 0x1200, tlm::TLM_IGNORE_COMMAND);
+    map(0x800005c8, 0x1200, tlm::TLM_IGNORE_COMMAND);
+    EXPECT_EQ(read64(dut, xp + 0xa220), 0x20002u);
+    ap_write(xp + 0xa220, 0xffffffffu, 8);
+    ap_write(dtc + 0xd900, UINT32_MAX);
+    dram(0x804001c0);
+    EXPECT_EQ(read64(dut, xp + 0xa220), 0u);
+    EXPECT_EQ(read64(dut, dtc + 0xd900), 1ull << 32);
+    EXPECT_EQ(read64(dut, dtc + 0xda18), 1u);
+    ap_write(dtc + 0xda20, 1);
+    EXPECT_EQ(read64(dut, dtc + 0xda18), 0u);
+    ap_write(dtc + 0xda00, 0x20);
+    EXPECT_EQ(read64(dut, dtc + 0xd900), 0u);
+}
+
 TEST(HostCmnCyprusTest, UnseededRegistersReadAsZero)
 {
     host_cmn_cyprus dut("host_cmn_zero");
@@ -301,6 +400,35 @@ TEST(HostCmnCyprusTest, RejectsAccessOutsideOneGiBWindow)
 
     (void)access(dut, 0x40000000, tlm::TLM_READ_COMMAND, 0, sizeof(uint64_t),
                  tlm::TLM_ADDRESS_ERROR_RESPONSE);
+}
+
+// Run in a separate process because sc_start closes elaboration.
+TEST(HostCmnClockTest, EmulatesTheDtcOverflowIrq)
+{
+    host_cmn_cyprus dut("host_cmn_clock");
+    struct Monitor : sc_core::sc_module {
+        TargetSignalSocket<bool> irq {"irq"};
+        tlm_utils::simple_initiator_socket<Monitor, DEFAULT_TLM_BUSWIDTH> initiator {"initiator"};
+        explicit Monitor(sc_core::sc_module_name name) : sc_module(name) {}
+    } sink("sink");
+    sink.initiator.bind(dut.target_socket);
+    dut.pmu_irq.bind(sink.irq);
+    sc_core::sc_start(sc_core::SC_ZERO_TIME);
+    const auto dtc = find_node(dut, 3);
+    ASSERT_NE(dtc, 0);
+    write64(dut, dtc + 0xa00, 0x401);
+    write64(dut, dtc + 0xda00, 0x41);
+    write64(dut, dtc + 0xd940, (1ull << 40) - 6);
+    sc_core::sc_start(sc_core::sc_time(5, sc_core::SC_NS));
+    EXPECT_FALSE(sink.irq.read());
+    sc_core::sc_start(sc_core::sc_time(2, sc_core::SC_NS));
+    EXPECT_TRUE(sink.irq.read());
+    EXPECT_EQ(read64(dut, dtc + 0xd940), 1);
+    write64(dut, dtc + 0xda20, 0x100);
+    EXPECT_FALSE(sink.irq.read());
+    write64(dut, dtc + 0xda00, 0);
+    sc_core::sc_start(sc_core::sc_time(5, sc_core::SC_NS));
+    EXPECT_EQ(read64(dut, dtc + 0xd940), 1);
 }
 
 int sc_main(int argc, char* argv[])

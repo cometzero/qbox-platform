@@ -10,9 +10,11 @@
 #include <iomanip>
 #include <iostream>
 #include <unordered_map>
+#include <vector>
 
 #include <cci_configuration>
 #include <module_factory_registery.h>
+#include <ports/initiator-signal-socket.h>
 #include <ports/target-signal-socket.h>
 #include <systemc>
 #include <tlm>
@@ -433,7 +435,130 @@ class host_cmn_cyprus : public sc_core::sc_module
         return MXP_BASE + ((topology().size() + index) * NODE_STRIDE);
     }
 
-    void seed_child_node(uint64_t base, const node_spec& spec)
+    static constexpr unsigned DTM_CONFIG = 0xa210, DTM_COUNTERS = 0xa220;
+    static constexpr unsigned EVENT_SEL = 0xd900, PMCCNTR = 0xd940;
+    static constexpr unsigned DTC_CTL = 0xa00, PMCR = 0xda00;
+    static constexpr unsigned PMOVSR = 0xda18, PMOVSR_CLR = 0xda20;
+    static constexpr uint64_t CC_WRAP = 1ull << 40;
+
+    struct home_node {
+        uint64_t xp, base;
+    };
+    std::array<home_node, 8> m_home {};
+    std::vector<uint64_t> m_tags;
+    uint64_t m_dtc = 0;
+    bool m_enabled = false;
+    bool m_clocked = false;
+    uint64_t m_last_tick = 0;
+    sc_core::sc_event m_wrap;
+
+    void update_irq()
+    {
+        if (pmu_irq.size())
+            pmu_irq->write((load8(m_dtc + PMCR) & 0x40) && load_le(m_dtc + PMOVSR, 4));
+    }
+
+    void overflow(unsigned index)
+    {
+        store_le(m_dtc + PMOVSR, load_le(m_dtc + PMOVSR, 4) | (1u << index), 4);
+        update_irq();
+    }
+
+    void sync_clock()
+    {
+        // Functional 1 GHz DTC clock in SystemC simulation time.
+        const auto now = sc_core::sc_time_stamp().value() / sc_core::sc_time(1, sc_core::SC_NS).value();
+        if (m_clocked) {
+            const uint64_t ticks = load_le(m_dtc + PMCCNTR, 8) + (now - m_last_tick);
+            if (ticks >= CC_WRAP) overflow(8);
+            seed64(m_dtc + PMCCNTR, ticks % CC_WRAP);
+        }
+        m_last_tick = now;
+    }
+
+    void schedule_clock()
+    {
+        m_wrap.cancel();
+        if (m_clocked) {
+            const auto remaining = CC_WRAP - load_le(m_dtc + PMCCNTR, 8);
+            m_wrap.notify(sc_core::sc_time(remaining, sc_core::SC_NS));
+        }
+    }
+
+    void wrap_clock()
+    {
+        sync_clock();
+        schedule_clock();
+    }
+
+    void update_dtc(unsigned reg, uint64_t value)
+    {
+        if (reg == PMOVSR_CLR) {
+            store_le(m_dtc + PMOVSR, load_le(m_dtc + PMOVSR, 4) & ~value, 4);
+            seed64(m_dtc + PMOVSR_CLR, 0);
+        } else if (reg == PMCR && (value & 0x20)) {
+            for (unsigned i = 0; i < 4; ++i)
+                seed64(m_dtc + EVENT_SEL + i * 16, 0);
+            seed64(m_dtc + PMCCNTR, 0);
+            store_le(m_dtc + PMCR, value & ~0x20ull, 4);
+        } else if (reg == PMCCNTR) {
+            seed64(m_dtc + PMCCNTR, value % CC_WRAP);
+        }
+        const auto ctl = load_le(m_dtc + DTC_CTL, 4);
+        m_enabled = (ctl & 1) && (load8(m_dtc + PMCR) & 1);
+        m_clocked = m_enabled && (ctl & 0x400);
+        schedule_clock();
+        update_irq();
+    }
+
+    void count_line(uint64_t line)
+    {
+        // shortcut: direct-mapped 4 MiB SLC tags until a coherent cache model is available.
+        auto& tag = m_tags[line % m_tags.size()];
+        const bool miss = tag != line;
+        tag = line;
+        if (!m_enabled) return;
+        const auto& hn = m_home[line % m_home.size()];
+        const auto select = load_le(hn.base + EVENT_SEL, 8);
+        if (!select || (select & (3ull << 37))) return;
+        const auto config = load_le(hn.xp + DTM_CONFIG, 8);
+        if (!(config & 1)) return;
+        for (unsigned i = 0; i < 4; ++i) {
+            const uint8_t input = config >> (32 + i * 8);
+            // Each Cfg2 HN-S is device 0 on port 1 of its XP.
+            if ((input & 0xfc) != 0x20) continue;
+            const uint8_t event = select >> (8 * (input & 3));
+            if (event != 2 && !(miss && (event == 1 || event == 3))) continue;
+            const auto counter = hn.xp + DTM_COUNTERS + 2 * i;
+            const uint16_t next = load_le(counter, 2) + 1;
+            store_le(counter, next, 2);
+            if (next || !(config & (0x10u << i))) continue;
+            const unsigned global = (config >> (16 + 4 * i)) & 7;
+            const auto addr = m_dtc + EVENT_SEL + (global / 2) * 16 + (global % 2) * 4;
+            const uint32_t high = load_le(addr, 4) + 1;
+            store_le(addr, high, 4);
+            if (!high) overflow(global);
+        }
+    }
+
+    bool ap_accessible(uint64_t offset, bool write) const
+    {
+        const auto reg = offset & 0xffff;
+        const auto base = offset - reg;
+        if (!write && (reg < 0x200 || (reg >= 0x900 && reg < 0x970))) return true;
+        if (base == m_dtc)
+            return (reg >= DTC_CTL && reg < DTC_CTL + 4) ||
+                   (reg >= EVENT_SEL && reg < PMCCNTR + 8) ||
+                   (reg >= PMCR && reg < PMCR + 4) ||
+                   (!write && reg >= PMOVSR && reg < PMOVSR + 4) ||
+                   (reg >= PMOVSR_CLR && reg < PMOVSR_CLR + 4);
+        if (base >= MXP_BASE && base <= xp_offset(topology().size() - 1))
+            return reg >= 0xa1a0 && reg < DTM_COUNTERS + 8;
+        const auto it = m_ras.find(base);
+        return it != m_ras.end() && it->second.hns && reg >= EVENT_SEL && reg < EVENT_SEL + 8;
+    }
+
+    void seed_child_node(uint64_t base, uint64_t xp_base, const node_spec& spec)
     {
         seed64(base, node_info(spec.type, spec.node_id, spec.logical_id));
         seed64(base + NODE_CHILD_INFO, 0);
@@ -441,7 +566,10 @@ class host_cmn_cyprus : public sc_core::sc_module
         if (spec.type == NODE_TYPE_HN_S || spec.type == NODE_TYPE_HN_I)
             m_ras.emplace(base, ras_node {spec.type == NODE_TYPE_HN_S, spec.logical_id});
 
+        if (spec.type == NODE_TYPE_DTC)
+            m_dtc = base;
         if (spec.type == NODE_TYPE_HN_S) {
+            m_home[spec.logical_id] = {xp_base, base};
             seed64(base + HNS_UNIT_INFO0, 0);
             seed64(base + HNS_UNIT_INFO1, 0);
         } else if (spec.type == NODE_TYPE_RN_SAM) {
@@ -457,15 +585,20 @@ class host_cmn_cyprus : public sc_core::sc_module
 
     void seed_registers()
     {
+        m_wrap.cancel();
+        m_clocked = m_enabled = false;
+        m_tags.assign(4 * 1024 * 1024 / 64, UINT64_MAX);
         m_regs.clear();
+        update_irq();
         m_ras.clear();
         update_faults();
         m_trace_count = 0;
 
         seed64(CFGM_BASE, node_info(NODE_TYPE_CFG, 0, 0));
+        seed64(0x008, 0x40000003eull); // CMN-S3 part 0x43e
         seed64(CFGM_PERIPH_ID1,
                static_cast<uint64_t>(p_revision.get_value() & 0xf) << 4);
-        seed64(CFGM_CHILD_INFO, topology().size());
+        seed64(CFGM_CHILD_INFO, (CFGM_CHILD_POINTER << 16) | topology().size());
 
         unsigned int child_index = 0;
         for (unsigned int xp_index = 0; xp_index < topology().size();
@@ -483,7 +616,7 @@ class host_cmn_cyprus : public sc_core::sc_module
                            (port * sizeof(uint64_t)),
                        xp.port_types[port]);
             }
-            seed64(xp_base + MXP_CHILD_INFO, xp.child_count);
+            seed64(xp_base + MXP_CHILD_INFO, (MXP_CHILD_POINTER << 16) | xp.child_count);
             seed64(xp_base + MXP_PORT_DISABLE, 0);
 
             for (unsigned int node_index = 0;
@@ -492,7 +625,7 @@ class host_cmn_cyprus : public sc_core::sc_module
                 seed64(xp_base + MXP_CHILD_POINTER +
                            (node_index * sizeof(uint64_t)),
                        base);
-                seed_child_node(base, xp.children[node_index]);
+                seed_child_node(base, xp_base, xp.children[node_index]);
             }
         }
     }
@@ -503,7 +636,7 @@ class host_cmn_cyprus : public sc_core::sc_module
         return offset < window && len <= (window - offset);
     }
 
-    bool access(tlm::tlm_generic_payload& trans, bool debug)
+    bool access(tlm::tlm_generic_payload& trans, bool debug, bool ap = false)
     {
         const uint64_t offset = trans.get_address();
         const unsigned int len = trans.get_data_length();
@@ -528,7 +661,11 @@ class host_cmn_cyprus : public sc_core::sc_module
             return false;
         }
 
-        if (!handle_ras(trans, offset, len)) {
+        if (ap && !ap_accessible(offset, trans.is_write())) {
+            if (trans.is_read()) std::memset(data, 0, len);
+        } else if (!handle_ras(trans, offset, len)) {
+            const bool dtc = (offset & ~(NODE_STRIDE - 1)) == m_dtc;
+            if (dtc) sync_clock();
             if (trans.is_read()) {
                 const uint64_t value = load_le(offset, len);
                 std::memcpy(data, &value, len);
@@ -536,6 +673,10 @@ class host_cmn_cyprus : public sc_core::sc_module
                 uint64_t value = 0;
                 std::memcpy(&value, data, len);
                 store_le(offset, value, len);
+                if (dtc) {
+                    const auto reg = (offset - m_dtc) & ~7u;
+                    update_dtc(reg, load_le(m_dtc + reg, 8));
+                }
             }
         }
 
@@ -570,6 +711,7 @@ public:
     cci::cci_param<uint32_t> p_revision;
     cci::cci_param<uint32_t> p_rcomp_lsb;
     cci::cci_param<uint64_t> p_window_bytes;
+    cci::cci_param<uint64_t> p_dma_origin;
     cci::cci_param<bool> p_trace;
     cci::cci_param<unsigned int> p_trace_limit;
     tlm_utils::simple_target_socket<host_cmn_cyprus, DEFAULT_TLM_BUSWIDTH>
@@ -577,25 +719,97 @@ public:
     tlm_utils::simple_initiator_socket_optional<host_cmn_cyprus, DEFAULT_TLM_BUSWIDTH>
         fault_socket;
     TargetSignalSocket<bool> reset_in;
+    tlm_utils::simple_target_socket_optional<host_cmn_cyprus, DEFAULT_TLM_BUSWIDTH>
+        ap_socket, dram_in;
+    tlm_utils::simple_initiator_socket_optional<host_cmn_cyprus, DEFAULT_TLM_BUSWIDTH>
+        dram_out;
+    InitiatorSignalSocket<bool> pmu_irq;
+
+#if SC_VERSION_MAJOR < 3
+    SC_HAS_PROCESS(host_cmn_cyprus);
+#endif
 
     explicit host_cmn_cyprus(sc_core::sc_module_name name)
         : sc_core::sc_module(name)
         , p_revision("revision", 3)
         , p_rcomp_lsb("rcomp_lsb", RNSAM_RCOMP_LSB_DEFAULT)
         , p_window_bytes("window_bytes", DEFAULT_WINDOW_BYTES)
+        , p_dma_origin("dma_origin", UINT64_MAX)
         , p_trace("trace", false)
         , p_trace_limit("trace_limit", 128)
         , target_socket("target_socket")
         , fault_socket("fault_socket")
         , reset_in("reset_in")
+        , ap_socket("ap_socket")
+        , dram_in("dram_in")
+        , dram_out("dram_out")
+        , pmu_irq("pmu_irq")
     {
         seed_registers();
         reset_in.register_value_changed_cb([this](bool asserted) {
             if (asserted) seed_registers();
         });
+        SC_METHOD(wrap_clock);
+        sensitive << m_wrap;
+        dont_initialize();
+        ap_socket.register_b_transport(this, &host_cmn_cyprus::ap_transport);
+        ap_socket.register_transport_dbg(this, &host_cmn_cyprus::ap_debug);
+        dram_in.register_b_transport(this, &host_cmn_cyprus::dram_transport);
+        dram_in.register_transport_dbg(this, &host_cmn_cyprus::dram_debug);
+        dram_in.register_get_direct_mem_ptr(this, &host_cmn_cyprus::dram_dmi);
+        dram_out.register_invalidate_direct_mem_ptr(this, &host_cmn_cyprus::invalidate_dmi);
         target_socket.register_b_transport(this, &host_cmn_cyprus::b_transport);
         target_socket.register_transport_dbg(this,
                                              &host_cmn_cyprus::transport_dbg);
+    }
+
+    void ap_transport(tlm::tlm_generic_payload& tx, sc_core::sc_time&)
+    {
+        tx.set_dmi_allowed(false);
+        access(tx, false, true);
+    }
+
+    unsigned ap_debug(tlm::tlm_generic_payload& tx)
+    {
+        return access(tx, true, true) ? tx.get_data_length() : 0;
+    }
+
+    void dram_transport(tlm::tlm_generic_payload& tx, sc_core::sc_time& delay)
+    {
+        const auto addr = tx.get_address();
+        dram_out->b_transport(tx, delay);
+        if (tx.is_response_ok() && (tx.is_read() || tx.is_write()) && tx.get_data_length()) {
+            const auto lines = ((addr & 63) + tx.get_data_length() + 63) / 64;
+            for (uint64_t i = 0; i < lines; ++i)
+                count_line((addr >> 6) + i);
+        }
+    }
+
+    unsigned dram_debug(tlm::tlm_generic_payload& tx)
+    {
+        return dram_out->transport_dbg(tx);
+    }
+
+    bool dram_dmi(tlm::tlm_generic_payload& tx, tlm::tlm_dmi& dmi)
+    {
+        const auto addr = tx.get_address();
+        if (!dram_out->get_direct_mem_ptr(tx, dmi)) return false;
+
+        // QemuInitiatorSocket::qemu_map requests DMA buffers with a zero-length IGNORE.
+        // shortcut: allocate the first line until QBox forwards the mapping length.
+        const auto* ext = tx.get_extension<RequestContextTlmExtension>();
+        if (ext && tx.get_command() == tlm::TLM_IGNORE_COMMAND && !tx.get_data_length()) {
+            const auto& ctx = ext->get_context();
+            if (ctx.access_path == RequestAccessPath::DMI && ctx.origin_valid &&
+                ctx.origin_id == p_dma_origin.get_value())
+                count_line(addr >> 6);
+        }
+        return true;
+    }
+
+    void invalidate_dmi(sc_dt::uint64 start, sc_dt::uint64 end)
+    {
+        dram_in->invalidate_direct_mem_ptr(start, end);
     }
 
     void before_end_of_elaboration() override
