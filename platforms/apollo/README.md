@@ -25,8 +25,38 @@ Linux command line limits total memory to 4064 MiB.
 
 The Saturn-V Lua entry still instantiates board peripherals. Linux tests
 requiring the extra GPIO, PCIe, I2C, SPI, audio, DMA or UART nodes need
-a custom device tree. FVP PMCG, CMN and MPAM descriptions alone
-do not establish support in the emulator.
+a custom device tree. MPAM remains outside the PMU implementation.
+
+## Cfg2 performance monitoring
+
+- Cortex-A720AE uses per-CPU A64 retirement events in MTTCG. The PMU
+  overflow PPI uses INTID 23. SPEv1.0 uses INTID 21 and writes 64-byte
+  records for non-secure execution. The model covers common scalar and
+  SIMD loads and stores and branches. SPE records do not carry
+  synthetic cache miss or latency values.
+- A64 L1D accesses and refills (0x04 and 0x03) use per-core 64 KiB
+  four-way tags. With DSU monitoring enabled, misses in the private
+  512 KiB eight-way L2 reach the shared 4 MiB 16-way L3. The cluster
+  PMU counts L3 accesses and refills (0x2b and 0x2a). The cluster owner
+  AP CPU 0 drives SPI 184 on enabled DSU counter overflow. An
+  individual CPU power cycle clears only its private tags. A system
+  reset clears the DSU registers, shared tags and interrupt output.
+  Common scalar and SIMD loads/stores and DC ZVA update LRU tags
+  for the first 64-byte virtual line while counting. This omits
+  physical aliases, coherence, prefetch and cache timing.
+- The SystemC MMU-720AE backend provides a TCU and five TBU PMCG
+  banks with 32 counters each, a global StreamID filter and SPI 64.
+  PCIe LTI00 uses TBU 2. The TCU sees one request per TBU transfer.
+  The other four inputs are exercised by `mmu720ae-pmcg-tests`.
+  The Cfg2 virtio-mmio disk bypasses the PCIe SMMU.
+- The AP view of `host_cmn_cyprus` at `0x100000000` exposes discovery
+  and PMU registers. SPI 17 signals overflow. The DTC clock is 1 GHz
+  in simulated time. HN-S cache events use direct-mapped 4 MiB tags
+  on successful TLM transfers. QBox sends a zero-length DMI request
+  for each peripheral DMA mapping. A grant allocates only the line
+  containing the start address. CPU DMI accesses and subsequent
+  accesses through an existing mapping bypass the tags. The counts
+  cannot measure bytes transferred or completed DMA operations.
 
 ## SoC, virtual platform and board composition
 
