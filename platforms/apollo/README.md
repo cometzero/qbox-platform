@@ -221,6 +221,14 @@ CPU reset을 해제할 수 있다. trusted mailbox가 이미 0이면 BL2가 재�
 확인해야 한다. 이 계약은 AP 코어의 기능적 종료이며 PMIC rail-off 또는
 전체 SoC의 물리적 전원 차단을 입증하지 않는다.
 
+`QBOX_APOLLO_AP_PPU_TRACE_OFF_LOCK=true`는 켜진 AP 코어에 OFF_LOCK을
+설정한 시점부터 리셋 해제까지 해당 PPU의 접근과 신호를 기록한다.
+이미 꺼진 코어를 클러스터 유휴 전환 중 잠그는 경우는 추적을 시작하지 않는다.
+잠금 해제 쓰기의 `pwsr` 값은 쓰기를 처리한 직후의 모델 상태다.
+추가 MMIO 읽기는 발생하지 않는다.
+코어별 기록 한도는 `QBOX_RDASPEN_HOST_PPU_TRACE_LIMIT`을 사용한다.
+전체 PPU 추적은 기존 `QBOX_RDASPEN_HOST_PPU_TRACE=true`로 선택한다.
+
 2026-11-05 AutoSD full-system 검증에서 4 CPU 부팅, 기본 health, CPU1
 offline/online 및 정상 poweroff가 통과했다. AP0–3 각각 OFF_LOCK → powerdown →
 reset assert → DYNAMIC_MIN IRQ ack → static OFF readback → unlock 순서를
@@ -1362,9 +1370,26 @@ downstream grant must permit reads and writes in both security states.
 Otherwise the gate keeps per-transaction checks. Debug traffic always
 uses those checks. Configuration writes and reset revoke grants on the
 next SystemC delta. The gate also forwards downstream invalidations.
-The ATU ports and GIC gate keep DMI disabled.
+The SI ATU can also grant DMI for the 512 KiB HIPC SRAM when both host
+memory and ATU DMI are enabled. The SI translation must force AxNSE and
+AxPROT[1] to zero. Both the SMD AP expansion and Peripheral APUs must
+grant requester 32 Secure read/write access to every page. The physical
+grant must fit in `0x100000–0x17ffff`. With the v2.3 region 15 mapping,
+CL1 sees `0xe0130000–0xe01affff`. A pass-through PAS or a wider grant
+falls back to normal transport. Before BL2 enables the APUs the gates
+suppress DMI hints during SRAM initialization. Other NI-gated ATU paths
+and the GIC gate keep DMI disabled.
 
 ## Timer Topology
+
+When QBox publishes the same running counter snapshot to multiple CPUs
+in one libqemu instance, the CPUs share a virtual clock epoch. Matching
+the generation, frequency and anchor count prevents a backwards CNTVCT
+step when Zephyr migrates its timer work between R82 cores. The QVP CL1
+firmware also saves live FP state before migration and restores it on
+first use. This avoids waiting for remote FP flush interrupts during
+HIPC transfers. The QVP bidirectional ping test checks CL1 elapsed time
+as well as delivery. Run it alongside the CAM tests when changing these paths.
 
 Apollo QBox keeps CPU-local and platform REFCLK timers on separate model
 paths.
