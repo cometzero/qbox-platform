@@ -261,6 +261,7 @@ set(QBOX_APOLLO_REQUIRED_TARGETS
     pl031
     qemu_pl061
     sbsa_gwdt
+    cpu_arm_cortexM7
     cpu_arm_cortexM55
     nvic_armv7m
     ApolloRseCPU
@@ -282,6 +283,8 @@ set(QBOX_APOLLO_REQUIRED_TARGETS
     gic720ae_messreg
     apollo_cpu_ras
     r82ae_ras
+    tmex_am
+    tmex_csf_mcu
     apollo_sbist
     zena_fmu
     zena_device_fmu
