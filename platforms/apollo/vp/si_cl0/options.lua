@@ -1,9 +1,6 @@
 local options = {}
 
 function options.resolve(ctx)
-    local si_cl0_image = ctx.getenv_or(
-        "QBOX_APOLLO_FULL_SI_CL0_IMAGE",
-        ctx.apollo_root .. "build/tmp/deploy/images/apollo-qvp/si0_ramfw.bin")
     local si_cl0_log = ctx.getenv_or(
         "QBOX_APOLLO_FULL_SI_CL0_LOG",
         ctx.getenv_or(
@@ -21,7 +18,6 @@ function options.resolve(ctx)
         ctx.getenv_number_or("QBOX_APOLLO_FULL_SI_CMN_TRACE_LIMIT", "512")
     return {
         entry = 0x120000000; -- Current SCP RAM firmware reset entry.
-        si_cl0_image = si_cl0_image;
         si_cl0_log = si_cl0_log;
         si_cl0_uart_read_file = si_cl0_uart_read_file;
         si_cl0_uart_poll_read = si_cl0_uart_poll_read;

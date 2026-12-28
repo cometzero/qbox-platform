@@ -17,10 +17,8 @@ function module.apply(ctx, platform)
     local runtime = ctx.config.si_cl0
     qemu.configure(ctx, platform)
     artifacts.si_cl0_memory(ctx, platform)
-    platform.host_si_cl0_core0_ppu.power_on_load = {bind = "&si_cl0_loader.reset"}
     console.create(ctx, runtime).define(ctx, platform)
     platform.si_cl0_uart.backend_socket = {bind = "&si_cl0_console_file.biflow_socket"}
-    boot.create(ctx, runtime).define_loader(ctx, platform, runtime.si_cl0_image)
     pmic.create(ctx, runtime).define(ctx, platform)
     vmcu.create(ctx, runtime).define(ctx, platform)
     boot.create(ctx, runtime).configure_cpu(ctx, platform.si_cl0_cpu_0)

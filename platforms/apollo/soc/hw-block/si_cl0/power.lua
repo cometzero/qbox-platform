@@ -66,10 +66,7 @@ function module.create(ctx, _runtime)
             trace = host_ppu_trace;
             trace_limit = host_ppu_trace_limit;
             assert_power_on_reset = true;
-            assert_power_on_load = true;
             power_on_reset = {bind = "&si_cl0_cpu_0.reset"};
-            power_on_load_pulse_width_ns = 0;
-            power_on_load_to_reset_delay_ns = 0;
             power_on_status_delay_ns = ctx.options.si_cl0_ppu_on_delay_ns;
             access_latency_ns = ctx.options.si_cl0_ppu_access_latency_ns;
             target_socket = {

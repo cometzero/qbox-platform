@@ -49,9 +49,13 @@ function module.create(ctx, _runtime)
             platform.si_cl0_sram == nil,
             "duplicate object: platform.si_cl0_sram")
         platform.si_cl0_sram = {
-            moduletype = "gs_memory";
-            dmi = true;
+            -- The RSE writes this same LLRAM through the host aperture.
+            -- gs_memory accepts offsets. Limit local DMI to the SI window.
+            moduletype = "addrtr";
+            mapped_base_addr = 0;
+            initiator_socket = {bind = "&host_si_cl0_sram.target_socket"};
             target_socket = {
+                relative_addresses = false;
                 address = SI_CL0_SRAM_BASE;
                 size = SI_CL0_SRAM_SIZE;
                 bind = "&si_cl0_router.initiator_socket";

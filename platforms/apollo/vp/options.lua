@@ -7,7 +7,6 @@ function config.create(apollo_dir)
     local ctx = dofile(apollo_dir.."soc/config.lua").create(apollo_dir)
     local options = ctx.options
     ctx.request_context.origin.ap_loader = 0x1F00
-    ctx.request_context.origin.si_cl0_loader = 0x4F00
     ctx.request_context.origin.si_cl1_loader = 0x5F00
     ctx.request_context.capability = {boot_loader = 1; authenticated_image = 2}
     dofile(apollo_dir.."vp/options/environment.lua")(options)
