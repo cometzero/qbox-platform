@@ -489,15 +489,17 @@ to force a repeat, initialize the build environment and run
 
 The workspace `./run_qbox_linux.sh` launches `apollo-qvp-linux.lua` with the
 deployed Apollo kernel and the Yocto root filesystem.
-The matching product initramfs sets up dm-verity and the normal writable
-overlay/data partitions; guest writes affect the selected WIC.
+The product profile mounts the writable `rootfs` partition of the WIC
+(`/dev/vda2`) without an initramfs. Use `--copy-disk` to preserve the deploy
+image. The default product command line adds `cpuidle.off=1` because direct
+PSCI lacks the DT's power-down states. Explicit `--bootargs` are passed through.
 `./run_qbox_linux.sh --bsp` boots the BSP initramfs and attaches
  `nexios-bsp-initramfs-apollo-qvp.wic` as `/dev/vda` (boot and misc partitions).
 The root remains the initramfs; the BSP WIC is not a product root filesystem.
 `--rootfs PATH` overrides the disk source for either mode.
 AutoSD uses the full-system `run_qbox_autosd.sh` launcher. This direct Linux
 profile supports only product and BSP boot, with Linux entry `0x80200000`.
-The direct Linux path runs the original `/init` without an init overlay. Selftest failures enter
+The BSP path runs the original `/init` without an init overlay. Selftest failures enter
 the original `nexios-bsp-failed#` UART shell and remain FAIL in `bsp_selftest`;
 they do not prevent an AP boot smoke PASS. Network/SSH setup is not reached
 on that failure path.
@@ -510,12 +512,16 @@ launch plan are retained under `build/qbox-apollo-qvp/linux-*`.
 `--headless` also prints live UART output; `--timeout` stops the emulator
 in either tmux or headless mode. `linux-uart.log` retains the console and
 `qbox.log` retains line-buffered platform output and runner lifecycle events.
+Append commands to `linux-uart.in`. In this profile all AP quantum keepers
+can stop during idle. QBox's `realtimelimiter` bounds the advance of SystemC
+time while the AP sleeps so UART polling, RPMsg and timed GPU work can
+continue when the AP resumes. Its initial check interval is 10 ms.
 Linux mock MHU/SCMI/SI tracing is disabled by default. The launcher defaults to global INFO
 (`--log-level 4`); module-specific quiet settings still apply. Use
 `--domain-trace` to enable mock transport tracing.
 The shared network default forwards host TCP port 2222 to guest SSH. For
-concurrent instances, select a different `QBOX_RDASPEN_NETDEV` host port or
-use `QBOX_RDASPEN_NETDEV=type=user` to omit forwarding. Existing tmux sessions
+concurrent instances, select a different `QBOX_APOLLO_NETDEV` host port or
+use `QBOX_APOLLO_NETDEV=type=user` to omit forwarding. Existing tmux sessions
 are not replaced; select another `--session` name when necessary.
 
 `apollo-qvp-common.lua` shares AP/RoS and board construction with the full
@@ -531,16 +537,32 @@ four CPUs (`--cpus 1..16`) and records the final command line in
 `launch.json.bootargs`. The payload helper does not configure CPUs or disks.
 See `linux-boot/README.md` for the toolchain requirements and boot ABI.
 
+The AP-only CMN PMU window at `0x100000000` uses SPI 17 without the SI
+configuration interface or the full-system DRAM observer. The launcher
+uses the deployed `.qboxconf` GPU settings. With the Panthor image and
+`apollo-qvp-panthor.dtb`, verify the guest render driver and compute path with
+
+```sh
+readlink -f /sys/class/drm/renderD128/device/driver
+export RUSTICL_ENABLE=panthor
+. /etc/profile.d/opencl_rusticl_config.sh
+opencl-helloworld
+opencl-simple-example
+```
+
+Expect the `panthor` driver, a Mali-TMEx GPU, result 1234 and successful
+vector validation. This profile uses the QBox functional scheduler.
+
 RSE, SI CL0 and CL1 firmware do not execute in this profile. SystemC MHU
 responders supply mock SCMI and RSE responses; unknown SMC services go through
 the optional QEMU-to-SystemC `apollo_linux_stub` bridge and return
 `NOT_SUPPORTED`. QEMU implements PSCI CPU startup. These are explicit mocks:
 successful replies do not qualify firmware, cross-domain timing, power,
 reset, secure services or FVP parity. Use `apollo-qvp.lua` for those workflows.
-The standard product image still requests `pfdi_misc`; its insertion returns
-`Operation not permitted` with this profile's unsupported secure services,
-leaving `systemd-modules-load.service` failed. This does not prevent login.
-The launcher does not suppress that failure or modify the product's services.
+The direct Product launcher adds `modprobe.blacklist=pfdi_misc` to its default
+command line. TF-A is absent, so PFDI is unsupported here. Explicit
+`--bootargs` replace the defaults. The BSP initramfs, full-system boot and
+the image's module list are unchanged.
 
 The `apollo_si_stub` SystemC model replaces the SI CL1 attach/RPMsg service:
 it supplies the resource table at `0x00100000`, two 32-entry vrings at
@@ -548,8 +570,9 @@ it supplies the resource table at `0x00100000`, two 32-entry vrings at
 remoteproc and RPMsg drivers. Its Ethernet peer has MAC `00:01:02:03:04:06`
 and IPv4 address `192.168.1.1`; it answers ARP and IPv4 ICMP echo for untagged
 or VLAN-tagged frames. It is not a general network bridge or SI RTOS.
-Use Linux address `192.168.1.2/24` and MTU 478 (512-byte RPMsg buffer minus
-16-byte RPMsg and 18-byte tagged Ethernet headers).
+The 128 KiB RPMsg pool supports 64 buffers of up to 2048 bytes. The test
+uses Linux address `192.168.1.2/24` and MTU 478 for compatibility with
+512-byte buffers (16-byte RPMsg and 18-byte tagged Ethernet headers).
 The guest-side `scripts/test/verify_qbox_linux_si_stub.sh` checks attach,
 untagged/VLAN 200 traffic, 56/450-byte ICMP payloads, queue reuse and packet
 counters. Run it in a fresh AP-only guest; it configures and then cleans up
