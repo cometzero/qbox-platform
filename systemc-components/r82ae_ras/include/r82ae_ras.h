@@ -17,6 +17,8 @@ class r82ae_ras : public sc_core::sc_module
 {
     static constexpr unsigned CORES = 5;
     static constexpr unsigned RECORDS = 10;
+    // ERR<n>CTLR and the PFG controls belong to the first record of a node.
+    static constexpr unsigned FIRST[RECORDS] = {0, 1, 1, 1, 4, 4, 4, 7, 8, 8};
     static constexpr uint32_t FR[RECORDS] = {
         0x8209a2, 0x9229a2, 0, 0, 0x9229a2, 0, 0, 0x9209a2, 0x9209a2, 0
     };
@@ -69,27 +71,36 @@ class r82ae_ras : public sc_core::sc_module
         bool fhi = false, eri = false;
         for (unsigned n = 0; n < RECORDS; ++n) {
             const auto& r = m_records[core][n];
-            if (shared(n) != complex || !(r.status & VALID) || !(r.ctl & 1)) continue;
-            if (r.status & UE) eri |= (r.ctl & 4) != 0;
-            else if (r.status & DE) fhi |= (r.ctl & 8) != 0;
-            else fhi |= (r.ctl & 0x100) && (r.count & 0x80);
+            const auto ctl = m_records[core][FIRST[n]].ctl;
+            if (shared(n) != complex || !(r.status & VALID) || !(ctl & 1)) continue;
+            if (r.status & UE) eri |= (ctl & 4) != 0;
+            else if (r.status & DE) fhi |= (ctl & 8) != 0;
+            else fhi |= (ctl & 0x100) && (r.count & 0x80);
         }
         drive(node, fhi);
         drive(node + 1, eri);
     }
 
-    static void generate(Record& r)
+    void generate(unsigned core, unsigned first)
     {
-        r.deadline = sc_core::SC_ZERO_TIME;
-        r.countdown = 0;
-        r.pfg &= ~ENABLE;
-        if (!(r.ctl & 1) || !r.pfg) return;
+        auto& records = m_records[core];
+        auto& node = records[first];
+        node.deadline = sc_core::SC_ZERO_TIME;
+        node.countdown = 0;
+        node.pfg &= ~ENABLE;
+        if (!(node.ctl & 1) || !node.pfg) return;
+
+        // Use the first free syndrome slot, overflowing the last when full.
+        unsigned n = first;
+        while ((records[n].status & VALID) && n + 1 < RECORDS && FIRST[n + 1] == first)
+            ++n;
+        auto& r = records[n];
         if (r.status & VALID) r.status |= OVERFLOW;
         r.status |= VALID | 0x12;
-        if (r.pfg & 0x0e) {
+        if (node.pfg & 0x0e) {
             r.status = (r.status & ~UET) | UE;
-            if (!(r.pfg & 2)) r.status |= (r.pfg & 4) ? (1u << 20) : UET;
-        } else if (r.pfg & 0x20) {
+            if (!(node.pfg & 2)) r.status |= (node.pfg & 4) ? (1u << 20) : UET;
+        } else if (node.pfg & 0x20) {
             r.status |= DE;
         } else {
             r.count = (r.count & 0x80) | ((r.count & 0x7f) + 1);
@@ -109,7 +120,7 @@ class r82ae_ras : public sc_core::sc_module
                     m_expire.notify(r.deadline - now);
                     continue;
                 }
-                generate(r);
+                generate(core, n);
                 update(core, shared(n));
             }
         }
@@ -124,7 +135,7 @@ class r82ae_ras : public sc_core::sc_module
             return group;
         }
         const unsigned n = (offset & 0x7ff) / 0x40;
-        if (n >= RECORDS || !FR[n]) return 0;
+        if (n >= RECORDS) return 0;
         const auto& r = m_records[owner(core, n)][n];
         switch (offset & 0x83f) {
         case 0: return FR[n];
@@ -141,16 +152,19 @@ class r82ae_ras : public sc_core::sc_module
     void write(unsigned core, unsigned offset, uint64_t value, uint64_t mask)
     {
         const unsigned n = (offset & 0x7ff) / 0x40;
-        if (n >= RECORDS || !FR[n]) return;
+        if (n >= RECORDS) return;
         core = owner(core, n);
         auto& r = m_records[core][n];
         if ((offset & 0x83f) == 0x20) {
-            if ((FR[n] & 0x2000) && (mask >> 32)) r.count = value >> 32;
+            if ((FR[FIRST[n]] & 0x2000) && (mask >> 32)) r.count = value >> 32;
             return;
         }
         if (!(mask & 0xffffffff)) return;
         switch (offset & 0x83f) {
-        case 8: r.ctl = value & 0x250d; break;
+        case 8:
+            if (n != FIRST[n]) return;
+            r.ctl = value & 0x250d;
+            break;
         case 0x10: {
             const auto pending = r.status & 0x6b800000;
             if ((value & pending) == pending) r.status &= ~(value & 0xfff80000);

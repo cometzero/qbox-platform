@@ -48,6 +48,39 @@ TEST(R82aeRas, RoutesPrivateAndSharedRecordsToFmu3)
     auto fmu_status = [&](unsigned node) {
         return transfer(d.fmu, 0x30010 + node * 0x40, tlm::TLM_READ_COMMAND, 0, 4);
     };
+    auto inject = [&](Driver::Socket& port, unsigned node, uint32_t type) {
+        transfer(port, 0x808 + node * 0x40, tlm::TLM_WRITE_COMMAND, 0x80000000u | type);
+        sc_core::sc_start(9, sc_core::SC_NS);
+    };
+    // Only the first record in each node implements control and PFG registers.
+    for (unsigned n : {2, 3, 5, 6, 9}) {
+        const unsigned base = n * 0x40;
+        transfer(d.cl1, base + 8, tlm::TLM_WRITE_COMMAND, 0x10d);
+        transfer(d.cl1, base + 0x808, tlm::TLM_WRITE_COMMAND, 0x80000020);
+        for (unsigned reg : {0, 8, 0x800, 0x808})
+            EXPECT_EQ(transfer(d.cl1, base + reg, tlm::TLM_READ_COMMAND), 0u);
+    }
+    transfer(d.cl1, 0x48, tlm::TLM_WRITE_COMMAND, 0x10d);
+    inject(d.cl1, 1, 0x20);
+    transfer(d.cl1, 0xa4, tlm::TLM_WRITE_COMMAND, 0x7f, 4);
+    inject(d.cl1, 1, 0x40);
+    inject(d.cl1, 1, 2);
+    EXPECT_EQ(transfer(d.cl1, 0xe00, tlm::TLM_READ_COMMAND), 0x0eu);
+    EXPECT_EQ(transfer(d.sibling, 0xe00, tlm::TLM_READ_COMMAND), 0u);
+    EXPECT_EQ(transfer(d.cl1, 0x90, tlm::TLM_READ_COMMAND), 0x4e000012u);
+    EXPECT_EQ(transfer(d.cl1, 0xa4, tlm::TLM_READ_COMMAND, 0, 4), 0x80u);
+    EXPECT_EQ(transfer(d.cl1, 0xd0, tlm::TLM_READ_COMMAND), 0x60000012u);
+    EXPECT_TRUE(fmu_status(155) & (1u << 30));
+    transfer(d.cl1, 0x90, tlm::TLM_WRITE_COMMAND, 0x40000000);
+    EXPECT_EQ(transfer(d.cl1, 0xe00, tlm::TLM_READ_COMMAND), 0x0eu);
+    transfer(d.cl1, 0x90, tlm::TLM_WRITE_COMMAND, 0x4e000012);
+    EXPECT_EQ(transfer(d.cl1, 0xe00, tlm::TLM_READ_COMMAND), 0x0au);
+    inject(d.cl1, 1, 0x20);
+    EXPECT_EQ(transfer(d.cl1, 0x90, tlm::TLM_READ_COMMAND), 0x40800012u);
+    for (unsigned offset : {0x50, 0x90, 0xd0})
+        transfer(d.cl1, offset, tlm::TLM_WRITE_COMMAND, 0xffffffff);
+    transfer(d.fmu, 0x38bfc, tlm::TLM_WRITE_COMMAND, 0xbe, 4);
+    transfer(d.fmu, 0x30010 + 155 * 0x40, tlm::TLM_WRITE_COMMAND, fmu_status(155), 4);
     EXPECT_EQ(transfer(d.cl0, 0x840, tlm::TLM_READ_COMMAND), 0x40000062u);
     EXPECT_EQ(transfer(d.cl0, 0x880, tlm::TLM_READ_COMMAND), 0u);
     transfer(d.cl0, 0x48, tlm::TLM_WRITE_COMMAND, 0x10d);
@@ -72,7 +105,26 @@ TEST(R82aeRas, RoutesPrivateAndSharedRecordsToFmu3)
     EXPECT_EQ(transfer(d.cl1, 0x110, tlm::TLM_READ_COMMAND), 0x60100012u);
     EXPECT_TRUE(fmu_status(129) & (1u << 30));
     EXPECT_TRUE(fmu_status(161) & (1u << 30));
-    EXPECT_EQ(fmu_status(155), 0u);
+    EXPECT_FALSE(fmu_status(155) & (1u << 30));
+
+    // Node 4 and node 8 each own an independent set of shared records.
+    inject(d.sibling, 4, 0x20);
+    inject(d.cl1, 4, 0x20);
+    transfer(d.sibling, 0x208, tlm::TLM_WRITE_COMMAND, 0x10d);
+    inject(d.cl1, 8, 2);
+    inject(d.sibling, 8, 2);
+    EXPECT_EQ(transfer(d.cl1, 0xe00, tlm::TLM_READ_COMMAND), 0x370u);
+    EXPECT_EQ(transfer(d.sibling, 0xe00, tlm::TLM_READ_COMMAND), 0x372u);
+    EXPECT_EQ(transfer(d.cl0, 0xe00, tlm::TLM_READ_COMMAND), 0u);
+    EXPECT_EQ(transfer(d.cl1, 0x150, tlm::TLM_READ_COMMAND), 0x40800012u);
+    EXPECT_EQ(transfer(d.sibling, 0x190, tlm::TLM_READ_COMMAND), 0x40800012u);
+    EXPECT_EQ(transfer(d.cl1, 0x250, tlm::TLM_READ_COMMAND), 0x60000012u);
+    inject(d.cl1, 8, 2);
+    EXPECT_EQ(transfer(d.sibling, 0x250, tlm::TLM_READ_COMMAND), 0x68000012u);
+    transfer(d.sibling, 0x250, tlm::TLM_WRITE_COMMAND, 0x60000012);
+    EXPECT_EQ(transfer(d.cl1, 0x250, tlm::TLM_READ_COMMAND), 0x68000012u);
+    transfer(d.sibling, 0x250, tlm::TLM_WRITE_COMMAND, 0x68000012);
+    EXPECT_EQ(transfer(d.cl1, 0xe00, tlm::TLM_READ_COMMAND), 0x170u);
 
     transfer(d.cl0, 0x848, tlm::TLM_WRITE_COMMAND, 0x80000020);
     d.reset->write(true);
