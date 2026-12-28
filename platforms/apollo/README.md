@@ -15,6 +15,24 @@ sequence and OTP layout, then starts a fresh SE boot. This exercises the
 development TCI flow. It does not qualify PCI provisioning, hardware
 entropy, physical OTP programming or reset timing.
 
+## Safety Island firmware handoff
+
+In the full system, RSE BL2 populates CL0 and CL1 LLRAM before release.
+Each local `addrtr` exposes the first 8 MiB of the corresponding 16 MiB
+host memory. The target accepts offsets and the translator clips DMI
+grants and invalidations to the local window.
+
+| Cluster | RSE host base | Local base |
+| --- | --- | --- |
+| CL0 | `0x4000120000000` | `0x120000000` |
+| CL1 | `0x4000140000000` | `0x140000000` |
+
+The PPUs release the cores without overwriting the authenticated bytes.
+Only direct Zephyr boot creates a private CL1 memory and file loader.
+The full-system runner still checks the Zephyr ELF against its binary and
+sets RVBAR from its entry point. Firmware updates must preserve that entry
+address until the platform supports selecting RVBAR from the active image.
+
 ## Zena CSS v2.3 Cfg2 guest device tree
 
 The four-core baremetal QVP images use `apollo-qvp.dtb`
@@ -1379,8 +1397,8 @@ shared memory, SMD GPIO, SCMI/PFDI messaging, ATU windows, and safety/control
 surfaces.
 RSE secure boot and RSE-local security peripherals remain in `hw-block/rse.lua`;
 AP firmware-chain and AP hardware construction live in `hw-block/ap_compute.lua`;
-SI host-visible SRAM/PPU windows live in `hw-block/si_cl0.lua` and
-`hw-block/si_cl1.lua`.
+SI host-visible SRAM and PPU windows live under `soc/hw-block/si_cl0/` and
+`soc/hw-block/si_cl1/`.
 
 ## GPIO Topology
 
