@@ -714,7 +714,8 @@ public:
     cci::cci_param<uint64_t> p_dma_origin;
     cci::cci_param<bool> p_trace;
     cci::cci_param<unsigned int> p_trace_limit;
-    tlm_utils::simple_target_socket<host_cmn_cyprus, DEFAULT_TLM_BUSWIDTH>
+    // The AP-only profile has no SI configuration master.
+    tlm_utils::simple_target_socket_optional<host_cmn_cyprus, DEFAULT_TLM_BUSWIDTH>
         target_socket;
     tlm_utils::simple_initiator_socket_optional<host_cmn_cyprus, DEFAULT_TLM_BUSWIDTH>
         fault_socket;

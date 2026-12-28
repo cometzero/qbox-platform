@@ -35,16 +35,23 @@ function soc.load(ctx)
     }
 end
 
-function soc.define_ap(ctx, platform)
+local function define_ap_domains(ctx, platform)
     ctx.hardware.ap_compute.define(ctx, platform)
     ctx.hardware.ros.define(ctx, platform)
+end
+
+function soc.define_ap(ctx, platform)
+    define_ap_domains(ctx, platform)
+    -- Full-system construction shares this PMU with the SI CL0 CMN.
+    platform.ap_cmn_cyprus = {moduletype = "host_cmn_cyprus"}
+    host_ni.connect_ap_cmn(platform.ap_cmn_cyprus)
 end
 
 function soc.define(ctx, platform)
     soc.fabric.define(ctx, platform)
     ctx.hardware.rse.define(ctx, platform)
     adapters.configure_rse(ctx, platform)
-    soc.define_ap(ctx, platform)
+    define_ap_domains(ctx, platform)
     ctx.hardware.system_mgmt.define(ctx, platform)
     adapters.configure_system_mgmt(ctx, platform)
     ctx.hardware.ap_compute.connect(ctx, platform)

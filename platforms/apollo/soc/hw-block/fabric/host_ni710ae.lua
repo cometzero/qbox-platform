@@ -72,6 +72,14 @@ local function gated_view(platform, name, apuid, windows, destination)
     return "&" .. name .. ".target_socket"
 end
 
+function ni.connect_ap_cmn(cmn)
+    cmn.ap_socket = {
+        address = 0x100000000; size = 0x10000000; priority = 0;
+        bind = "&ap_router.initiator_socket";
+    }
+    cmn.pmu_irq = {bind = "&ap_gic.spi_in_17"}
+end
+
 function ni.connect(ctx, platform)
     bank(platform, "sysctrl", 5, 0x11000000, "system_router")
     bank(platform, "peripheral", 6, 0x12000000, "system_router")
@@ -122,11 +130,7 @@ function ni.connect(ctx, platform)
     platform.ni_ap_direct_peripherals.dual_pas_dmi = ctx.options.host_memory_dmi
     local cmn = platform.si_cl0_cmn_cyprus
     if cmn and ctx.options.enable_ap_cpus then
-        cmn.ap_socket = {
-            address = 0x100000000; size = 0x10000000; priority = 0;
-            bind = "&ap_router.initiator_socket";
-        }
-        cmn.pmu_irq = {bind = "&ap_gic.spi_in_17"}
+        ni.connect_ap_cmn(cmn)
         local low = platform.host_ap_dram1.target_socket
         local high = platform.host_ap_dram2.target_socket
         cmn.dma_origin = ctx.request_context.origin.ap_global_peripheral
