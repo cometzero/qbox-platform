@@ -68,16 +68,18 @@ struct bench : sc_core::sc_module {
     }
     void run() { sc_core::sc_start(10, sc_core::SC_US); }
     void ack() { mmio(0x31008, 7); mmio(0x1014, 1); }
-    void rings()
+    unsigned slot_size = 512;
+    void rings(unsigned size = 512)
     {
+        slot_size = size;
         std::fill(ptr(RX), ptr(RX) + 0x20000, 0);
         std::fill(ptr(TX), ptr(TX) + 0x20000, 0);
         for (unsigned i = 0; i < 32; ++i) {
-            put(ptr(RX + i * 16), 0x160000 + i * 512, 8);
-            put(ptr(RX + i * 16 + 8), 512, 4);
+            put(ptr(RX + i * 16), 0x160000 + i * slot_size, 8);
+            put(ptr(RX + i * 16 + 8), slot_size, 4);
             put(ptr(RX + i * 16 + 12), 2, 2);
             put(ptr(RX + 516 + i * 2), i, 2);
-            put(ptr(TX + i * 16), 0x164000 + i * 512, 8);
+            put(ptr(TX + i * 16), 0x160000 + (32 + i) * slot_size, 8);
         }
         put(ptr(RX + 514), 32, 2);
         // Linux publishes DRIVER_OK after setting up the shared virtqueues.
@@ -90,8 +92,9 @@ struct bench : sc_core::sc_module {
         EXPECT_NE(used, 0);
         uint64_t slot = RX + 596 + ((used - 1) % 32) * 8;
         unsigned id = get(ptr(slot), 4), length = get(ptr(slot + 4), 4);
-        EXPECT_LT(id, 32u); EXPECT_LE(length, 512u);
-        std::vector<uint8_t> out(ptr(0x160000 + id * 512), ptr(0x160000 + id * 512) + length);
+        EXPECT_LT(id, 32u); EXPECT_LE(length, slot_size);
+        auto* data = ptr(0x160000 + id * slot_size);
+        std::vector<uint8_t> out(data, data + length);
         uint16_t avail = get(ptr(RX + 514), 2);
         put(ptr(RX + 516 + (avail % 32) * 2), id, 2);
         put(ptr(RX + 514), uint16_t(avail + 1), 2);
@@ -101,8 +104,9 @@ struct bench : sc_core::sc_module {
     {
         uint16_t avail = get(ptr(TX + 514), 2);
         unsigned id = avail % 32;
-        auto* data = ptr(0x164000 + id * 512);
-        std::fill(data, data + 512, 0);
+        ASSERT_LE(payload.size() + 16, slot_size);
+        auto* data = ptr(0x160000 + (32 + id) * slot_size);
+        std::fill(data, data + slot_size, 0);
         put(data, 2048, 4); put(data + 4, dst, 4); put(data + 12, payload.size(), 2);
         std::copy(payload.begin(), payload.end(), data + 16);
         put(ptr(TX + id * 16 + 8), payload.size() + 16, 4);
@@ -200,9 +204,10 @@ TEST(ApolloSiStub, AttachTrafficWrapMalformedAndReattach)
     EXPECT_EQ(b.dut.rx_count(), before_detach);
     // .attach() does not issue a fresh handshake; recover even if its only
     // vring kick was coalesced with the detach that just completed.
-    b.ack(); b.rings(); sc_core::sc_start(200, sc_core::SC_US); ns = b.take();
+    b.ack(); b.rings(2048); sc_core::sc_start(200, sc_core::SC_US); ns = b.take();
     ASSERT_EQ(ns.size(), 56u); EXPECT_EQ(get(ns.data() + 4, 4), 53u);
     b.send(packet(true, false, 450)); auto reply = b.take(); ASSERT_EQ(reply.size(), 512u);
+    b.send(packet(true, false, 1986)); reply = b.take(); ASSERT_EQ(reply.size(), 2048u);
     EXPECT_EQ(b.dut.attach_count(), 1u);
     sc_core::sc_stop();
 }

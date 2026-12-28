@@ -26,6 +26,8 @@
 class apollo_si_stub : public sc_core::sc_module
 {
     static constexpr unsigned N = 32;
+    // The 128 KiB RPMsg pool holds N buffers in each direction.
+    static constexpr unsigned MAX_BUFFER = 0x20000 / (2 * N);
     static constexpr uint64_t RX = 0x120000, TX = 0x140000;
     static constexpr uint64_t AVAIL = N * 16, USED = 592;
     struct channel {
@@ -175,7 +177,7 @@ class apollo_si_stub : public sc_core::sc_module
         d.address = le(bytes, 8); d.length = le(bytes + 8, 4);
         const unsigned flags = le(bytes + 12, 2);
         if ((flags & ~2u) || bool(flags & 2) != writable || d.length < 16 ||
-            d.length > 512 || d.address < 0x160000 || d.address >= 0x180000 ||
+            d.length > MAX_BUFFER || d.address < 0x160000 || d.address >= 0x180000 ||
             d.length > 0x180000 - d.address) { ++m_error_count; return -1; }
         return 1;
     }
