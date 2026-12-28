@@ -19,8 +19,6 @@ function module.create(ctx, _runtime)
             moduletype = "host_ppu";
             trace = host_ppu_trace;
             trace_limit = host_ppu_trace_limit;
-            assert_power_on_load = true;
-            power_on_load_pulse_width_ns = 0;
             target_socket = {
                 address = HOST_SI_CL1_CL_UTIL_BASE + HOST_SI_CLUS_PPU_OFFSET;
                 size = HOST_SI_CONTROL_WINDOW_SIZE;

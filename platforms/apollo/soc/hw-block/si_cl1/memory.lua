@@ -50,16 +50,33 @@ function module.create(ctx, _runtime)
         assert(
             platform.si_cl1_sram == nil,
             "duplicate object: platform.si_cl1_sram")
-        platform.si_cl1_sram = {
-            moduletype = "gs_memory";
-            dmi = true;
-            target_socket = {
-                address = SI_CL1_SRAM_BASE;
-                size = SI_CL1_SRAM_SIZE;
-                bind = "&si_cl1_router.initiator_socket";
-            };
-            log_level = 0;
-        }
+        -- Direct Zephyr boot has no RSE or host address space.
+        if platform.host_si_cl1_sram then
+            platform.si_cl1_sram = {
+                -- The RSE writes this same LLRAM through the host aperture.
+                -- gs_memory accepts offsets. Limit local DMI to the SI window.
+                moduletype = "addrtr";
+                mapped_base_addr = 0;
+                initiator_socket = {bind = "&host_si_cl1_sram.target_socket"};
+                target_socket = {
+                    relative_addresses = false;
+                    address = SI_CL1_SRAM_BASE;
+                    size = SI_CL1_SRAM_SIZE;
+                    bind = "&si_cl1_router.initiator_socket";
+                };
+                log_level = 0;
+            }
+        else
+            platform.si_cl1_sram = {
+                moduletype = "gs_memory";
+                target_socket = {
+                    address = SI_CL1_SRAM_BASE;
+                    size = SI_CL1_SRAM_SIZE;
+                    bind = "&si_cl1_router.initiator_socket";
+                };
+                log_level = 0;
+            }
+        end
 
         assert(
             platform.si_cl1_scmi_shmem == nil,
