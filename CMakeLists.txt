@@ -218,6 +218,7 @@ set(QBOX_APOLLO_REQUIRED_TARGETS
     qemu_dw_apb_i2s
     platforms-vp
     keep_alive
+    realtimelimiter
     monitor
     qmp
     addrtr

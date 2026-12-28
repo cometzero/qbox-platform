@@ -13,6 +13,8 @@ return function(ctx)
         quantum_ns = 10000000;
         ap_router = {moduletype = "router"; log_level = 0};
         keep_alive_0 = {moduletype = "keep_alive"};
+        -- All AP quantum keepers can stop in WFI. Bound the lead over QEMU's clock.
+        ap_time_limit = {moduletype = "realtimelimiter"; RTquantum_ms = 10};
         css_system_counter = {
             moduletype = "arm_system_counter";
             input_frequency_hz = 125000000;
