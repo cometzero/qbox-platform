@@ -37,6 +37,9 @@ return function(options)
             "&host_ap_rse_mhu_mbx.reset";
         }
 
+        if options.enable_ap_cpus and options.gpu_control then
+            table.insert(targets, 1, "&tmex_am.reset")
+        end
         if options.smmu_backend == "systemc-mmu720ae" then
             targets[#targets + 1] = "&ap_smmu_0.reset"
             targets[#targets + 1] = "&ap_smmu_pmcg.reset"

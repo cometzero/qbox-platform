@@ -1,6 +1,8 @@
 -- SPDX-License-Identifier: BSD-3-Clause
 -- Host models policy, evaluated once before hardware construction.
 return function(options, apollo_dir)
+    options.gpu_control = options.getenv_bool_or("QBOX_APOLLO_GPU_CONTROL", false)
+    options.gpu_native = options.getenv_bool_or("QBOX_APOLLO_GPU_NATIVE", false)
     options.cc3xx_trace_skip = tonumber(options.getenv_or("QBOX_RDASPEN_CC3XX_TRACE_SKIP", "0"))
     options.rse_otp_writeback = options.getenv_or("QBOX_RDASPEN_RSE_OTP_WRITEBACK", "false") == "true"
     options.rse_otp_lock_after_provision =

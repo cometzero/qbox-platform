@@ -379,6 +379,31 @@ local function ap_smmu_component(ctx)
     }
 end
 
+function system.define_gpu_control(ctx, platform)
+    if not (ctx.options.enable_ap_cpus and ctx.options.gpu_control) then
+        return
+    end
+    local function window(address, size)
+        return {address = address, size = size, bind = "&ap_router.initiator_socket"}
+    end
+    local gpu = {
+        moduletype = "tmex_am";
+        system_socket = window(0x650800000, 0x20000);
+        pc_socket = window(0x650840000, 0x40000);
+        rg_socket = window(0x6508c0000, 0x40000);
+        panthor = ctx.options.gpu_native or false;
+        dma = {bind = "&ap_router.target_socket"};
+        aw_socket = window(0x650900000, ctx.options.gpu_native and 0x480000 or 0x20000);
+        aw_irq = {bind = "&ap_gic.spi_in_559"};
+        system_irq = {bind = "&ap_gic.spi_in_546"};
+    }
+    for i = 0, 3 do
+        gpu["pc_irq_" .. i] = {bind = "&ap_gic.spi_in_" .. (558 - i)}
+        gpu["rg_irq_" .. i] = {bind = "&ap_gic.spi_in_" .. (550 - i)}
+    end
+    platform.tmex_am = gpu
+end
+
 function system.define_iommu(ctx, platform)
     local options = ctx.options
     if not options.enable_ap_cpus then

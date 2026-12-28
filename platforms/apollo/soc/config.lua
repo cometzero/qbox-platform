@@ -7,6 +7,7 @@ function config.create(apollo_dir)
         apollo_dir = apollo_dir;
         options = {
             enable_ap_cpus = true;
+            gpu_control = false;
             AP_NUM_CPUS = 16;
             AP_GIC_NUM_CPUS = 16;
             ap_psci_conduit = "disabled";
