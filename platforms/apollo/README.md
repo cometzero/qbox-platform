@@ -1084,6 +1084,14 @@ these SI routes. CMN SRA summaries use bank 1. The R82AE external RAS
 pages for CL0 and CL1 use bank 3, with shared complex records and private
 core records. PFG delays model event ordering only.
 
+R82AE nodes 1 and 7 are private to each core. CL1 cores share nodes
+0, 4 and 8. Control and pseudo-fault generation belong to the first
+record of each node. Secondary slots 2, 3, 5, 6 and 9 store separate
+status and applicable MISC0 counters. Secondary CTLR and PFG read as
+zero. The model uses the first free slot and sets overflow on the last
+slot when full. This is a functional allocation policy. See the
+[Cortex-R82AE register descriptions](https://developer.arm.com/documentation/101550/0001/).
+
 The SI GICT drives System FMU bank 4 inputs 201 (FHI) and 202 (ERI).
 Both inputs reach CL0 via Root FMU record 7 (FHI). The SSU observes
 ERRN for the corrected fault and ERRC for the uncorrected fault.
