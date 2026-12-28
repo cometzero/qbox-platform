@@ -178,3 +178,10 @@ foreach(target IN ITEMS
     qbox_build_firmware_bin(${target} aarch64 "${CMAKE_CURRENT_SOURCE_DIR}")
     qbox_attach_firmware(${target} ${target})
 endforeach()
+
+add_test(
+    NAME apollo-tmex-csf
+    COMMAND $<TARGET_FILE:apollo-vmcu-config-test>
+        ${CMAKE_CURRENT_SOURCE_DIR}/apollo-tmex-csf-test.lua
+        ${QBOX_PLATFORM_SOURCE_DIR}/platforms/apollo/)
+set_tests_properties(apollo-tmex-csf PROPERTIES TIMEOUT 5 LABELS "qbox-platform-tmex")

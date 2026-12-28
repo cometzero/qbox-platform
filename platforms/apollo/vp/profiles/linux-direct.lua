@@ -125,6 +125,11 @@ return function(ctx)
         table.insert(platform.linux_loader, {bin_file = initrd; address = 0x90000000})
     end
     dofile(ctx.apollo_dir.."vp/mocks/domains.lua").define(ctx, platform)
+    local csf = ctx.getenv_or("TMEX_CSF_FIRMWARE", "")
+    if csf ~= "" then
+        assert(loadfile(ctx.apollo_dir.."apollo-tmex-csf.lua"))(platform, csf,
+            ctx.getenv_or("TMEX_CSF_GROUPS", "0") == "1")
+    end
     print("Apollo QVP Linux-only profile: SystemC domain mocks enabled")
     dofile(ctx.apollo_dir.."vp/diagnostics.lua").configure(ctx, platform)
     return platform
