@@ -122,6 +122,7 @@ if(BUILD_TESTING)
         apollo_si_stub
         apollo_cpu_ras
         r82ae_ras
+        tmex_am
         cc3xx
         dma350
         dma350_peripherals
