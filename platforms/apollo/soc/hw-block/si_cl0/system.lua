@@ -180,6 +180,7 @@ function module.create(ctx, runtime)
             "duplicate object: platform.si_cl0_system_id")
         platform.si_cl0_system_id = {
             moduletype = "host_scr";
+            vc_present = ctx.options.gpu_control;
             system_id = 0x0000073c;
             soc_id = 0x0000073c;
             pidr4 = 0x00000004;

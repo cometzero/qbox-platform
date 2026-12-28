@@ -210,11 +210,13 @@ TEST(HostScrTest, OutOfWindowAccessReturnsAddressError)
 TEST(HostScrTest, SystemConfigIsReadOnlyToFirmwareWrites)
 {
     host_scr dut("host_scr_readonly");
+    dut.p_vc_present = true;
     dut.p_cl1_present = true;
     dut.before_end_of_elaboration();
 
     write32(dut, SID_SYSTEM_CFG, 0);
-    EXPECT_EQ(read32(dut, SID_SYSTEM_CFG) & 0x1u, 0x1u);
+    write32(dut, SID_SYSTEM_CFG + 1, 0);
+    EXPECT_EQ(read32(dut, SID_SYSTEM_CFG), 0x80000001u);
 }
 
 int sc_main(int argc, char* argv[])

@@ -69,6 +69,7 @@ class host_scr : public sc_core::sc_module
         uint32_t value = p_cl1_present.get_value() ? 0x1u : 0x0u;
         value |= (p_lm0_size.get_value() & 0xfu) << 4;
         value |= (p_lm1_size.get_value() & 0xfu) << 8;
+        value |= p_vc_present.get_value() ? (1u << 31) : 0u;
         return value;
     }
 
@@ -137,7 +138,7 @@ class host_scr : public sc_core::sc_module
         const unsigned int len = trans.get_data_length();
         uint8_t* data = trans.get_data_ptr();
 
-        if (data == nullptr || !is_supported_length(len) || offset + len > m_regs.size()) {
+        if (data == nullptr || !is_supported_length(len) || offset > m_regs.size() - len) {
             trans.set_response_status(tlm::TLM_ADDRESS_ERROR_RESPONSE);
             return false;
         }
@@ -151,6 +152,7 @@ class host_scr : public sc_core::sc_module
                 write32(static_cast<uint32_t>(offset), value);
             } else {
                 std::memcpy(&m_regs[offset], data, len);
+                store32(SID_SYSTEM_CFG, system_cfg_value());
             }
         } else {
             trans.set_response_status(tlm::TLM_COMMAND_ERROR_RESPONSE);
@@ -188,6 +190,7 @@ public:
     cci::cci_param<bool> p_trace;
     cci::cci_param<unsigned int> p_trace_limit;
     cci::cci_param<bool> p_cl1_present;
+    cci::cci_param<bool> p_vc_present;
     cci::cci_param<uint32_t> p_lm0_size;
     cci::cci_param<uint32_t> p_lm1_size;
     cci::cci_param<uint32_t> p_system_id;
@@ -219,6 +222,7 @@ public:
         , p_trace("trace", false)
         , p_trace_limit("trace_limit", 64)
         , p_cl1_present("cl1_present", false)
+        , p_vc_present("vc_present", false)
         , p_lm0_size("lm0_size", 0)
         , p_lm1_size("lm1_size", 0)
         , p_system_id("system_id", 0)
