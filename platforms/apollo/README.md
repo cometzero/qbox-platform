@@ -73,7 +73,7 @@ MPAM remains outside the PMU implementation.
   banks with 32 counters each, a global StreamID filter and SPI 64.
   PCIe LTI00 uses TBU 2. The TCU sees one request per TBU transfer.
   The other four inputs are exercised by `mmu720ae-pmcg-tests`.
-  The Cfg2 virtio-mmio disk bypasses the PCIe SMMU.
+  The QVP sysbus UFS controller bypasses the PCIe SMMU.
 - The AP view of `host_cmn_cyprus` at `0x100000000` exposes discovery
   and PMU registers. SPI 17 signals overflow. The DTC clock is 1 GHz
   in simulated time. HN-S cache events use direct-mapped 4 MiB tags
@@ -1471,9 +1471,26 @@ open a listening socket. The existing QBox Crow monitor binds the requested
 port to all host interfaces. Use host firewall rules or an isolated network on
 shared systems when the dashboard must remain local-only.
 
-`hw-block/ros.lua` tracks the modeled Rest of System subset from the Arm Zena
-CSS FVP RoS peripheral table: AP-visible virtio block/net/rng, PL031 RTC, and
-QVP-only DesignWare APB peripheral validation targets.
+## UFS storage
+
+The QVP Baremetal launcher selects the UFS profile through the image
+entries in `.qboxconf`. The AP uses `ufs` at `0x30020000` with SPI 257
+and four `ufs_lu` devices. The host occupies the first legacy block
+aperture and the other three block transports are absent. Virtio network
+and RNG keep their original mappings. The legacy profile remains available
+for configurations that supply no UFS images.
+
+The user disk is a 4096-byte sector GPT on LU0. Boot IDs 1 and 2 map to
+LU1 and LU2. The launcher maps `--ufs-boot-lu 0|1` to `bBootLunEn=1|2`.
+U-Boot reads and validates the selected script through W-LUN `0xb0`,
+then starts the EFI boot manager on LU0. LU3 contains the update capsules.
+The Linux-only profile uses the same storage and bypasses the firmware
+selection stage.
+
+RPMB region 0 is accessible through W-LUN `0xc4`. Use a dedicated,
+writable backing file per instance. Keep its contents private, as they
+include the test key and counter. The model implements authenticated
+commands, with no physical key isolation or host rollback protection.
 
 ## DesignWare APB Peripherals
 
