@@ -413,9 +413,12 @@ void write_spi_view(gicx00_multiview& dut, uint16_t spi, uint32_t view)
 
 uint32_t access_dist_view32(gicx00_multiview& dut, unsigned int view,
                             uint64_t offset, tlm::tlm_command command,
-                            uint32_t value = 0)
+                            uint32_t value = 0, bool secure = true)
 {
     tlm::tlm_generic_payload trans;
+    gs::QemuMemTxSecureTlmExtension sec;
+    sec.value = secure;
+    trans.set_extension(&sec);
     trans.set_address(offset);
     trans.set_command(command);
     trans.set_data_length(sizeof(value));
@@ -424,6 +427,7 @@ uint32_t access_dist_view32(gicx00_multiview& dut, unsigned int view,
 
     sc_core::sc_time delay = sc_core::SC_ZERO_TIME;
     dut.b_transport_dist_view(view, trans, delay);
+    trans.clear_extension(&sec);
     EXPECT_EQ(trans.get_response_status(), tlm::TLM_OK_RESPONSE);
     return value;
 }
@@ -536,6 +540,19 @@ TEST(Gicx00MultiviewTest,
     write_dist32(dut, iviewr_offset(SPI_MIN), 0x1u);
     write_redist32(dut, 1, GICR_VIEWR, 0x2u);
     EXPECT_EQ(backend.accesses, standard_accesses);
+}
+
+TEST(Gicx00MultiviewTest, NonSecureCtlrPreservesSecureGroups)
+{
+    StatefulCanonicalGicBackend backend("ctlr_secure_backend");
+    gicx00_multiview dut("ctlr_secure");
+    dut.backend_socket.bind(backend.target_socket);
+    write_dist32(dut, GICD_CTLR, 7);
+    access_dist_view32(dut, 1, GICD_CTLR, tlm::TLM_WRITE_COMMAND, 5);
+    EXPECT_EQ(access_dist_view32(dut, 1, GICD_CTLR, tlm::TLM_READ_COMMAND, 0, false) & 7, 0);
+    access_dist_view32(dut, 1, GICD_CTLR, tlm::TLM_WRITE_COMMAND, 2, false);
+    EXPECT_EQ(access_dist_view32(dut, 1, GICD_CTLR, tlm::TLM_READ_COMMAND) & 7, 7);
+    EXPECT_EQ(access_dist_view32(dut, 1, GICD_CTLR, tlm::TLM_READ_COMMAND, 0, false) & 7, 2);
 }
 
 TEST(Gicx00MultiviewTest,

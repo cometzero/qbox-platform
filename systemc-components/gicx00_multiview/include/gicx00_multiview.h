@@ -42,7 +42,8 @@ class gicx00_multiview : public sc_core::sc_module
     static constexpr unsigned int DEFAULT_SPI_COUNT = 960;
     static constexpr uint32_t SPI_BASE_INTID = 32;
     static constexpr uint32_t SPI_LIMIT_INTID = 992;
-    static constexpr uint32_t GICD_CTLR = 0x0000;
+    static constexpr uint32_t GICD_CTLR_DS = 1u << 6;
+    static constexpr uint32_t GICD_CTLR_ENABLE_GRP1NS = 1u << 1;
     static constexpr uint32_t GICD_CTLR_GROUP_ENABLE_MASK = 0x7;
     static constexpr uint32_t GICD_CFGID = 0xf000;
     static constexpr uint32_t GICD_IVIEWR_BASE = 0xf600;
@@ -543,12 +544,18 @@ class gicx00_multiview : public sc_core::sc_module
         if (p_backend_view2_dist_base.get_value())
             return access_split_ctlr(view, trans, delay, debug);
 
+        // Non-secure affinity routing exposes only EnableGrp1A (bit 1).
+        const uint32_t groups = secure_access(trans) ||
+                ((m_ctlr_view[0] | m_ctlr_view[view]) & GICD_CTLR_DS)
+            ? GICD_CTLR_GROUP_ENABLE_MASK : GICD_CTLR_ENABLE_GRP1NS;
         if (trans.get_command() == tlm::TLM_READ_COMMAND) {
             if (backend_socket.size() == 0) {
                 if (view == 0) {
                     std::memset(data, 0, len);
                 } else {
-                    std::memcpy(data, &m_ctlr_view[view], len);
+                    const uint32_t value = m_ctlr_view[view] &
+                        (~GICD_CTLR_GROUP_ENABLE_MASK | groups);
+                    std::memcpy(data, &value, len);
                 }
                 trans.set_response_status(tlm::TLM_OK_RESPONSE);
                 return true;
@@ -562,8 +569,7 @@ class gicx00_multiview : public sc_core::sc_module
                 uint32_t value = 0;
                 std::memcpy(&value, data, len);
                 value &= ~GICD_CTLR_GROUP_ENABLE_MASK;
-                value |= (m_ctlr_view[0] & m_ctlr_view[view]) &
-                    GICD_CTLR_GROUP_ENABLE_MASK;
+                value |= m_ctlr_view[0] & m_ctlr_view[view] & groups;
                 std::memcpy(data, &value, len);
             }
             return true;
@@ -575,7 +581,10 @@ class gicx00_multiview : public sc_core::sc_module
 
         uint32_t requested = 0;
         std::memcpy(&requested, data, len);
-        m_ctlr_view[view] = requested;
+        if (groups == GICD_CTLR_GROUP_ENABLE_MASK)
+            m_ctlr_view[view] = requested | (m_ctlr_view[view] & GICD_CTLR_DS);
+        else
+            m_ctlr_view[view] = (m_ctlr_view[view] & ~groups) | (requested & groups);
         m_policy_dirty = true;
         if (backend_socket.size() == 0) {
             trans.set_response_status(tlm::TLM_OK_RESPONSE);
@@ -595,7 +604,7 @@ class gicx00_multiview : public sc_core::sc_module
                 GICD_CTLR_GROUP_ENABLE_MASK;
             backend_value |= requested & ~GICD_CTLR_GROUP_ENABLE_MASK;
             backend_value &= ~GICD_CTLR_GROUP_ENABLE_MASK;
-            backend_value |= group_enable;
+            backend_value |= group_enable & groups;
             std::memcpy(data, &backend_value, len);
             trans.set_command(tlm::TLM_WRITE_COMMAND);
             success = forward_backend(
