@@ -217,6 +217,7 @@ function system.define_interrupts(ctx, platform)
         platform.ap_gic = {
             moduletype = "arm_gicv3";
             has_multi_view = true;
+            gic720ae = true;
             args = {ctx.instances.ap};
             dist_iface = {
                 address = 0x60000000;
@@ -230,7 +231,7 @@ function system.define_interrupts(ctx, platform)
             revision = AP_GIC_REVISION;
             num_spi = AP_GIC_NUM_SPI;
             has_gicv4_1 = true;
-            has_direct_lpi = true;
+            has_direct_lpi = false;
             has_rvpeid = true;
             has_vpend_valid_dirty = true;
             vpeid_bits = AP_GIC_VPEID_BITS;

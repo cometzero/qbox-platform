@@ -108,14 +108,15 @@ class gicx00_multiview : public sc_core::sc_module
         return ((cpu / 4) << 16) | ((cpu % 4) << 8);
     }
 
-    static uint64_t redist_typer(unsigned int cpu)
+    uint64_t redist_typer(unsigned int cpu) const
     {
         uint64_t value = static_cast<uint64_t>(redist_affinity(cpu)) << 32;
 
-        value |= GICR_TYPER_COMMONLPIAFF |
+        value |= (p_ras_lpi.get_value() ? (1ull << 5) :
+                  (GICR_TYPER_COMMONLPIAFF | GICR_TYPER_DIRECTLPI)) |
                  (static_cast<uint64_t>(cpu) << 8) |
                  GICR_TYPER_PLPIS | GICR_TYPER_VLPIS |
-                 GICR_TYPER_DIRTY | GICR_TYPER_DIRECTLPI |
+                 GICR_TYPER_DIRTY |
                  GICR_TYPER_RVPEID;
         if (cpu == REDIST_COUNT - 1) {
             value |= GICR_TYPER_LAST;
@@ -277,7 +278,7 @@ class gicx00_multiview : public sc_core::sc_module
                             last - first);
                     }
                 };
-            const uint32_t iidr = 0x43b;
+            const uint32_t iidr = p_ras_lpi.get_value() ? 0x0702143b : 0x43b;
             const uint64_t typer = redist_typer(index) |
                 (terminate_region ? GICR_TYPER_LAST : 0);
             copy_overlap(GICR_IIDR, &iidr, sizeof(iidr));
@@ -1595,6 +1596,8 @@ class gicx00_multiview : public sc_core::sc_module
         if (!validate_backend_access(trans, REDIST_BYTES)) {
             return false;
         }
+        if (view && (offset == GICR_PWRR || offset == GICR_FLUSHR))
+            return access_reserved("redist-view0-only", index, REDIST_BYTES, trans, debug);
         if (offset == 0x1c008 || (offset >= 0x1c010 && offset < 0x1c018))
             return access_sgi_distribution(index, view, trans, delay, debug);
         if (offset >= 0x1f010 && offset < 0x1f018)
