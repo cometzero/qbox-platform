@@ -192,6 +192,10 @@ The SMD SMCF MGI and the four AP-cluster MGIs each sample twelve unsigned
 profile. QVP generates reproducible raw monitor inputs from `source_seed` or
 accepts three packed 32-bit words through the `sample_words` CCI parameter.
 The model schedules samples against a fixed 125 MHz reference clock.
+The QVP firmware programs 8,000,000 cycles (64 ms) per sample. It waits
+for the first AP boot-core ON after ATU setup, then follows SYSTOP.
+The `host_smcf_mgi-sampling` test checks the DMA and IRQ deadlines in
+SystemC simulation time.
 On system reset the five MGIs stop sampling, mask and clear pending
 interrupts, and invalidate incomplete DMA frames before the SI GIC reset
 request. Completed DMA writes remain in SRAM. AP-only reset leaves these
@@ -876,12 +880,16 @@ At first expiry, the watchdog advances WCV to the second-stage compare in
 counter ticks. This keeps Linux `WDIOC_GETTIMELEFT` valid during WS0 instead
 of underflowing against the expired first-stage compare.
 
-The current Yocto FWU reset qualification reaches a second RSE/SI/TF-A/U-Boot
-and Linux Regular State. Capsule A/B acceptance is still open: a copied
-`EFI/UpdateCapsule/fw.cap` is present in the per-run ESP, but U-Boot does not
-yet emit `FWU: Updating`, `FIP_B`, or Trial State after that reset. Do not use
-the second Regular State result as evidence of capsule application or rollback
-persistence.
+For Cfg2 FWU, follow the RSE boot index, TF-A FIP, both SI banners, U-Boot
+Trial and Regular states and the five Linux ESRT entries across resets.
+A reset at the Trial U-Boot prompt precedes acceptance at ExitBootServices.
+An AP-only warm reset leaves RSE and the Safety Island running.
+
+The Apollo release runner defaults to
+`QBOX_RDASPEN_FLASH_DEFER_FLUSH_INTERVAL=1` for writable flash copies.
+Direct Lua launches retain the batching default of 1024. With batching,
+the last metadata sectors may still be buffered when a process exits.
+Check both metadata replicas on each flash before reusing the files.
 
 The Lua defaults use single-thread TCG for RSE and multi-thread TCG for
 SI CL0, SI CL1 and AP. All four QEMU instances use
@@ -980,12 +988,20 @@ SystemC progress. See `doc/qbox-pfdi-load.md` for method and measured results.
 The full-system runner treats any SI0 `PFDI monitor timeout` report as a failed
 validation even when later boot markers are present.
 
-The AP cluster-utility SBIST FCTLR windows are backed by the `apollo_sbist`
-SystemC model. Writing the force-failure bit injects the CPU-specific SBISTC
-EQ failure into SI0 FMU device 1, records 210 through 213. The `zena_fmu`
-model latches child-device critical and non-critical state into the matching
-root summary record before raising the SI0 FMU interrupt, so SCP-firmware can
-traverse and acknowledge the normal FMU hierarchy. The AP PFDI logical MHU
+The AP cluster-utility `apollo_sbist` model exposes four 64-bit register
+sets per cluster at `0x140100000 + cluster * 0x4000000 + core * 0x10000`.
+FCTLR status 1 and 2 run independent watchdogs. Each FREQ unit lasts 32
+cycles at 125 MHz in simulation time, consistent with Cfg2 11.32.5 Iris
+samples. Changing FREQ reloads the watchdog. Rewriting the same running
+configuration or switching between 1 and 2 preserves the deadline. AP cold
+reset cancels all deadlines and restores FREQ 160 and status 0.
+
+Expiry sets FFMIR to 1 and status to 4. It pulses DEADLCK and EQ_FAIL
+on SI0 FMU bank 1 records `190 + cpu` and `210 + cpu`. A TF-A PFDI write
+of status 4 pulses only EQ_FAIL. SCP programs the upgrade policy. The
+`apollo_sbist-tests` SystemC test follows both inputs through the root
+FMU and SSU. The SCP `test sbistc` command exercises FMU injection directly.
+The AP PFDI logical MHU
 window is explicitly bridged to its SMD-owned PBX window; no broad AP-to-SMD
 passthrough is used.
 
@@ -1010,6 +1026,21 @@ Run the product qualification with:
 ./run_test.sh --machine apollo-qvp --test-profile ras_cpu
 ```
 
+For a Cortex-A720AE transient fault protection (TFP) test, set
+`platform.ap_cpu_<n>.tfp_ierr` on each possible injection CPU. The default
+`-1` keeps ordinary UC injection. Values 0 through 31 select a raw IERR
+for the next and subsequent record 1 UC countdowns on that CPU. With ED
+and TFPEN set, the model latches `0x6000001a | (IERR << 8)` and raises
+SError. FI also enables the fault output wired to PPI 17. EL3 can take
+SError before the PPI. The external record receives the original status
+word through the libqemu GPIO callback and retains it until SCP writes
+one to clear it, independently of the AP. TF-A restores the RAS controls on
+return from powerdown idle. During recovery SCP reports forced core OFF
+completion to the power domain framework and prepares each PFDI monitor
+for a fresh out-of-reset report. The [pytest option](../../../../../qa-tests/PORTING-v2.3.md#cfg2-tfp)
+sets all four CPUs for a single run. This tests firmware handling of a
+synthetic error. Physical parity detection and fault coverage remain untested.
+
 Run the Yocto BSP PFDI qualification through the root test interface:
 
 ```bash
@@ -1030,6 +1061,25 @@ injection and fault upgrade, the SI GIC, ten MHU FMUs, the AP GIC FMU and
 six NI-710AE FMUs. Device faults use the configured System FMU parent bank and record, so
 the normal SCP-firmware root-first discovery and acknowledgement path is
 preserved.
+
+### CL0 SSU state and reset
+
+`si_cl0_ssu` at `0x2a500000` reports TEST, SAFE, ERRN and ERRC as 1, 2, 4
+and 8. The optional four-bit `esm_status` output starts in TEST. An enabled
+non-critical FMU input moves `SYS_STATUS` to ERRN while the ESM retains its
+last value. Software can publish ERRN with `SYS_CTRL=1` or escalate with
+`SYS_CTRL=2`. On Cfg2 11.32.5, the first `sw_safe` immediately following
+an FMU non-critical event leaves ERRN pending. A second request reaches
+SAFE. A software-only ERRN needs one request.
+
+Critical errors immediately report ERRC. Only ERRC asserts the existing
+`safety_status` line to `host_reset_ctrl.safety_fault_reset`. RGM records
+the cause and gates AP reset with `EXP0RESETEN` (bit 24). Clearing
+`ERR_STATUS.V`, changing the mask or resetting the AP preserves ERRC.
+System reset clears the root FMU before the SSU returns to TEST.
+The runtime snapshot for `apollo.event.si-cl0-ssu-fault` exposes both
+`system_status` and `esm_status`. The ESM pin is tested with a SystemC sink.
+The platform has no external safety manager model.
 
 ## System, Root and NI-710AE FMUs
 
@@ -1116,6 +1166,11 @@ to clear that bit. This bank shift applies only to diagnostic status.
 For the row-zero GICR_ERRINSR double-bit diagnostic, ERR8MISC0 bit 7
 identifies SGI generation. This functional model omits RAM timing.
 
+An SGI ERRINSR diagnostic reports ERR4 without setting GICR_ICDERRR.
+The QVP SCP restores only PEs with a matching distribution error in
+the snapshot, preserving Zephyr's runtime SGI0 scheduler configuration.
+The internal SGI RAM DED input sets the distribution latch on the row
+and exercises the separate containment path.
 
 The GIC multiview component implements SPI and SGI/PPI error containment,
 view/group recovery, and functional FCTLR scrub completion. AP management
@@ -1229,7 +1284,12 @@ watchdogs' WS1 levels. CNTTIDR at `0x2a6f0008` reports two physical timers.
 The CPU architectural timer PPIs retain their independent bindings.
 The `apollo-si-gic-ae` fixture drives SPI 33, ESPI 5119 and EPPI 1119
 through the QBox GPIOs. It checks pending bits before and after a view
-handoff and signal release. The fixture does not run timer or watchdog ISRs.
+handoff and signal release. On a QVP Product guest, run `si_irq timer` and
+`si_irq ws0` in the CL1 Zephyr shell to expire each device twice. Each ISR
+disables its source. The command checks the cause, pending bit and hit count.
+WS1 reset testing is separate. Enable `QBOX_APOLLO_FULL_SI_GIC_MULTIVIEW_TRACE=true`
+to see the backend view and level for every SPI transition. SPI and MMIO
+messages have separate budgets set by `QBOX_APOLLO_FULL_SI_GIC_MULTIVIEW_TRACE_LIMIT`.
 
 The ITS reserved page at relative 0x30000 is RAZ/WI, including the firmware
 ATU boundary probe; the vSGI page at relative 0x20000 remains unsupported.
@@ -1485,8 +1545,16 @@ The physical topology and port wiring are defined in
 | DSU0–3 | `0x140e20000 + 0x04000000 × cluster` | BL2 discovers each DSU topology and its APU capabilities. |
 | SMD | `0x20000d3020000` | AMNIs 0, 4 and 5 control AP expansion, SMB expansion and SMD SRAM. |
 
-The RSE, SI, AP and SMB expansion ATU output ports carry fixed hardware
-requester IDs 62, 32, 0 and 16. Each gate checks the translated transaction
+The RSE, AP and SMB expansion ATU output ports use IDs 62, 0 and 16.
+The shared SI ATU retains the request domain. Both SMD and Peripheral
+gates use APUID 34 for CL1 MM and 32 for other SI requests, including
+those without a domain. This models the SCP CL0/CL1 ASNI indices 0/2
+and RSE SI_MIN/SI_MID policy. The external ID mapping is inferred from
+these sources and the Cfg2 interconnect topology. CPU indices overlap
+between clusters and cannot distinguish their traffic.
+`QBOX_APOLLO_FULL_SI_NI_TRACE=true` enables bounded SMD and Peripheral
+traces. The first grant per APU and requester is logged independently of
+the MMIO and DMI trace limit. Each gate checks the translated transaction
 security attribute and the firmware-programmed region table. For example,
 `0x1b600000–0x1b6bffff` is inside the SMD AP expansion interface and
 outside the two adjacent regions programmed by BL2. A request there still
@@ -1503,8 +1571,8 @@ next SystemC delta. The gate also forwards downstream invalidations.
 The SI ATU can also grant DMI for the 512 KiB HIPC SRAM when both host
 memory and ATU DMI are enabled. The SI translation must force AxNSE and
 AxPROT[1] to zero. Both the SMD AP expansion and Peripheral APUs must
-grant requester 32 Secure read/write access to every page. The physical
-grant must fit in `0x100000–0x17ffff`. With the v2.3 region 15 mapping,
+grant both requesters 32 and 34 Secure read/write access to every page.
+The physical grant must fit in `0x100000–0x17ffff`. With the v2.3 region 15 mapping,
 CL1 sees `0xe0130000–0xe01affff`. A pass-through PAS or a wider grant
 falls back to normal transport. Before BL2 enables the APUs the gates
 suppress DMI hints during SRAM initialization. Other NI-gated ATU paths
