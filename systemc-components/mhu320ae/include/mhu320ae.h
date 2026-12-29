@@ -39,6 +39,8 @@ class mhu320ae : public sc_core::sc_module
     SCP_LOGGER();
 
     static constexpr uint64_t REG_SPACE_SIZE = 0x30000;
+    static constexpr uint64_t SECURITY_BLOCK_SIZE = 0x10000;
+    static constexpr uint64_t SECURITY_GROUP = 0x110;
     static constexpr uint64_t CTRL_BLK_ID = 0x000;
     static constexpr uint64_t CTRL_FEAT_SPT0 = 0x010;
     static constexpr uint64_t CTRL_FEAT_SPT1 = 0x014;
@@ -450,6 +452,7 @@ private:
     cci::cci_param<unsigned int, cci::CCI_IMMUTABLE_PARAM> p_fast_channel_word_bits;
     cci::cci_param<unsigned int, cci::CCI_IMMUTABLE_PARAM> p_fast_channels_per_group;
     cci::cci_param<bool, cci::CCI_IMMUTABLE_PARAM> p_ras_enable;
+    cci::cci_param<bool, cci::CCI_IMMUTABLE_PARAM> p_cfg2_ns;
     cci::cci_param<uint32_t> p_feat_spt0;
     cci::cci_param<uint32_t> p_feat_spt1;
     cci::cci_param<uint32_t> p_iidr;
@@ -542,6 +545,14 @@ private:
     };
 
     mhu320ae_frame_model m_frame;
+    // Cfg2 CMU1/2 have one four-byte FIFO. The receiver owns the data.
+    struct fifo_state {
+        uint32_t payload = 0, flags = 0, status = 0, enable = 0, control = 1;
+        uint32_t acknowledgements = 0;
+        bool full = false;
+        bool ack = false;
+    } m_fifo;
+    bool m_nonsecure = true;
     std::array<uint64_t, 1024> m_fast_payload {};
     std::array<uint32_t, 32> m_fast_pending {};
     uint32_t m_fast_control = 4;
@@ -1006,7 +1017,8 @@ private:
         m_runtime_doorbell_fault.armed = false;
 
         m_frame.configure(is_mbx(), channel_count(), p_feat_spt0.get_value(),
-                          0, p_iidr.get_value(),
+                          p_cfg2_ns.get_value() ? 1 : 0,
+                          p_cfg2_ns.get_value() ? 0x2000 : p_iidr.get_value(),
                           p_aidr.get_value());
         reset_fast_ras();
         m_pending_power_on_resets.clear();
@@ -1071,7 +1083,7 @@ private:
             m_ras_irq_event.notify(sc_core::SC_ZERO_TIME);
         }
         m_frame.refresh_combined_irq_regs();
-        const bool level = m_frame.any_combined_irq() || fast_group_status() != 0;
+        const bool level = m_frame.any_combined_irq() || fast_group_status() != 0 || fifo_irq();
         {
             std::lock_guard<std::mutex> lock(m_irq_update_lock);
             m_pending_irq_level = level;
@@ -3004,9 +3016,13 @@ private:
 
     void reset_fast_ras()
     {
+        m_nonsecure = true;
+        m_fifo = {};
+        m_fifo.flags = is_mbx() ? 0 : 2;
+        m_fifo.enable = is_mbx() ? 0x80000001u : 0x80000000u;
         m_fast_payload.fill(0);
         m_fast_pending.fill(0);
-        m_fast_control = 4;
+        m_fast_control = p_cfg2_ns.get_value() ? 0 : 4;
         m_fast_group_enable = fast_group_mask();
         m_ras.fill(ras_record{});
         m_errins_result.fill(0);
@@ -3330,9 +3346,74 @@ private:
         }
     }
 
-    bool fast_ras_access(tlm::tlm_generic_payload& trans)
+    bool fifo_irq() const
     {
-        const uint64_t offset = trans.get_address();
+        return (m_fifo.control & 1) && (m_fifo.status & m_fifo.enable);
+    }
+
+    // Cfg2 supports 32-bit FIFO accesses. PAY peeks unless RA_EN is set.
+    uint32_t fifo_access(uint64_t offset, bool write, uint32_t value)
+    {
+        if (offset == 0x30) return 0x40401;
+        if (offset == 0x410) return fifo_irq();
+        const bool rx = is_mbx();
+        auto* peer = rx ? paired_pbx() : paired_mbx();
+        const bool full = rx ? m_fifo.full : peer && peer->m_fifo.full;
+        switch (offset) {
+        case 0x2000:
+        case 0x2004:
+            if (rx && !write) {
+                value = full ? m_fifo.payload : 0;
+                if (!(m_fifo.control & 4)) return value;
+            } else if (!rx && write && peer && !full) {
+                auto& target = peer->m_fifo;
+                target.payload = value;
+                target.full = true;
+                target.ack = m_fifo.flags & 1;
+                target.flags = 0x4444 | ((m_fifo.flags & 2) >> 1) |
+                               ((m_fifo.flags & 4) << 11);
+                target.status |= 1;
+                peer->update_combined_irq();
+                return 0;
+            } else {
+                return 0;
+            }
+            break;
+        case 0x2008:
+            if (!rx && write) m_fifo.flags = value & 7;
+            return m_fifo.flags | (rx && full ? 4u << 21 : 0);
+        case 0x2010: return m_fifo.status;
+        case 0x2014:
+            if (write) m_fifo.status &= ~value;
+            return 0;
+        case 0x2018:
+            if (write) m_fifo.enable = value & 0x80000007u;
+            return m_fifo.enable;
+        case 0x2020:
+            if (write) m_fifo.control = value & 0xf;
+            return m_fifo.control;
+        case 0x2024: return rx == full ? 4 : 0;
+        case 0x2028:
+            if (!rx) return m_fifo.acknowledgements;
+            if (!write || (m_fifo.control & 4) || (value & 7) != 3) return 0;
+            value = 0;
+            break;
+        default: return 0;
+        }
+        if (full) {
+            m_fifo.full = false;
+            m_fifo.status &= ~1u;
+            if (peer && m_fifo.ack) {
+                peer->m_fifo.status |= 1;
+                ++peer->m_fifo.acknowledgements;
+                peer->update_combined_irq();
+            }
+        }
+        return value;
+    }
+
+    bool fast_ras_access(tlm::tlm_generic_payload& trans, uint64_t offset)
+    {
         const unsigned len = trans.get_data_length();
         uint64_t value = 0;
         if (trans.is_write()) std::memcpy(&value, trans.get_data_ptr(), len);
@@ -3369,8 +3450,10 @@ private:
                         if (channel < peer->p_fast_channel_count.get_value() &&
                             p_fast_channel_word_bits.get_value() == peer->p_fast_channel_word_bits.get_value()) {
                             peer->m_fast_payload[channel] = m_fast_payload[channel];
-                            peer->m_fast_pending[channel / peer->p_fast_channels_per_group.get_value()] |=
-                                1u << (channel % peer->p_fast_channels_per_group.get_value());
+                            if (!peer->p_cfg2_ns.get_value()) {
+                                peer->m_fast_pending[channel / peer->p_fast_channels_per_group.get_value()] |=
+                                    1u << (channel % peer->p_fast_channels_per_group.get_value());
+                            }
                             peer->detect_ram_error(true, channel);
                             peer->update_combined_irq();
                         }
@@ -3422,19 +3505,21 @@ private:
             }
             if (trans.is_read()) {
                 if (offset == CTRL_FEAT_SPT0) {
-                    value = 1u |
+                    // Cfg2 reports TZE and FE on PBX and the security blocks only.
+                    value = 1u | (p_cfg2_ns.get_value() && (!is_mbx() ||
+                        trans.get_address() < SECURITY_BLOCK_SIZE) ? 0x1010 : 0) |
                         (count ? 0x100 : 0) | (p_ras_enable.get_value() ? 0x300000 : 0);
                 } else if (!count) value = 0;
                 else if (offset == CTRL_FCH_CFG0) {
                     value = (p_fast_channel_word_bits.get_value() << 21) |
                         ((p_fast_channels_per_group.get_value() - 1) << 16) |
-                        ((fast_groups() - 1) << 11) | (is_mbx() ? 1u << 10 : 0) | (count - 1);
-                } else if (!is_mbx()) value = 0;
+                        ((fast_groups() - 1) << 11) | (is_mbx() && !p_cfg2_ns.get_value() ? 1u << 10 : 0) | (count - 1);
+                } else if (!is_mbx() || p_cfg2_ns.get_value()) value = 0;
                 else if (offset == FCH_CTRL) value = m_fast_control;
                 else if (offset == FCG_INT_EN) value = m_fast_group_enable;
                 else if (offset == FCG_INT_ST) value = fast_group_status();
                 else value = m_fast_pending[(offset - FCH_GRP_INT_ST) / 4];
-            } else if (count && is_mbx()) {
+            } else if (count && is_mbx() && !p_cfg2_ns.get_value()) {
                 if (offset == FCH_CTRL) m_fast_control = value & 4;
                 if (offset == FCG_INT_EN) m_fast_group_enable = value & fast_group_mask();
                 update_combined_irq();
@@ -3448,7 +3533,7 @@ private:
     void b_transport(tlm::tlm_generic_payload& trans, sc_core::sc_time& delay)
     {
         std::lock_guard<std::recursive_mutex> pair_guard(*m_pair_lock);
-        const uint64_t offset = trans.get_address();
+        uint64_t offset = trans.get_address();
         const unsigned int len = trans.get_data_length();
         uint8_t* data = trans.get_data_ptr();
 
@@ -3478,13 +3563,27 @@ private:
             trans.set_response_status(tlm::TLM_OK_RESPONSE);
             return;
         }
+        const bool security = p_cfg2_ns.get_value() && offset < SECURITY_BLOCK_SIZE;
+        if (p_cfg2_ns.get_value()) {
+            auto* ext = trans.get_extension<RequestContextTlmExtension>();
+            const bool tagged = ext && ext->get_context().secure_valid;
+            const bool secure = tagged && ext->get_context().secure;
+            // Untagged SI firmware can discover the wrapper but cannot change SG.
+            if (!secure && (security ? tagged || trans.is_write() : !m_nonsecure)) {
+                if (trans.is_read()) std::memset(data, 0, len);
+                trans.set_response_status(tlm::TLM_ADDRESS_ERROR_RESPONSE);
+                return;
+            }
+            if (!security) offset -= SECURITY_BLOCK_SIZE;
+        }
         bool peer_offline = false;
-        if (!is_mbx() && trans.is_write()) {
+        if (!security && !is_mbx() && trans.is_write()) {
             unsigned channel;
             uint64_t reg;
             const uint64_t fast_end = FCW0 + p_fast_channel_count.get_value() *
                 (p_fast_channel_word_bits.get_value() / 8);
             const bool transfer = (offset >= FCW0 && offset < fast_end) ||
+                (p_cfg2_ns.get_value() && (offset == 0x2000 || offset == 0x2004)) ||
                 (decode_dbch_offset(offset, channel, reg) && reg == DBCW_SET);
             if (transfer) {
                 if (auto peer = paired_mbx()) peer_offline = !peer->m_operational;
@@ -3497,17 +3596,48 @@ private:
             trans.set_response_status(tlm::TLM_GENERIC_ERROR_RESPONSE);
             return;
         }
-        // FIFO is not implemented. Its entire architectural window is RAZ/WI,
-        // including configuration, summary interrupts and diagnostic registers.
+        if (security) {
+            // SSC/RSC share identification and feature registers, never channel state.
+            if (len != 4) {
+                reject_register_access(trans);
+                return;
+            }
+            if (trans.is_write() || (offset != CTRL_FEAT_SPT0 && offset != CTRL_FEAT_SPT1 &&
+                offset != CTRL_DBCH_CFG0 && offset != 0x30 && offset != CTRL_FCH_CFG0 &&
+                offset != CTRL_IIDR && offset != CTRL_AIDR)) {
+                if (trans.is_write() && offset == SECURITY_GROUP) {
+                    uint32_t value;
+                    std::memcpy(&value, data, sizeof(value));
+                    m_nonsecure = value & 1;
+                }
+                if (trans.is_read()) {
+                    uint32_t value = offset == CTRL_BLK_ID ? (is_mbx() ? 3u : 2u) : 0u;
+                    if (offset == SECURITY_GROUP) value = m_nonsecure;
+                    std::memcpy(data, &value, sizeof(value));
+                }
+                trans.set_response_status(tlm::TLM_OK_RESPONSE);
+                return;
+            }
+        }
+        // Unimplemented FIFO channels and FIFO RAM diagnostics are RAZ/WI.
         if ((offset >= 0x2000 && offset < 0x3000) ||
             (offset >= 0x30 && offset < 0x34) ||
             (offset >= 0x410 && offset < 0x418) ||
             (offset >= 0xf020 && offset < 0xf030)) {
-            if (trans.is_read()) std::memset(data, 0, len);
+            uint32_t value = 0;
+            if (p_cfg2_ns.get_value() && len == 4) {
+                if (trans.is_write()) std::memcpy(&value, data, sizeof(value));
+                value = fifo_access(offset, trans.is_write(), value);
+                update_combined_irq();
+            }
+            if (trans.is_read()) {
+                std::memset(data, 0, len);
+                if (len == 4) std::memcpy(data, &value, sizeof(value));
+            }
             trans.set_response_status(tlm::TLM_OK_RESPONSE);
             return;
         }
-        if (fast_ras_access(trans)) {
+        if (fast_ras_access(trans, offset)) {
             return;
         }
         if (len != 4) {
@@ -3567,11 +3697,16 @@ protected:
         const bool mbx = is_mbx();
 
         m_frame.configure(mbx, channel_count(), p_feat_spt0.get_value(),
-                          0, p_iidr.get_value(),
+                          p_cfg2_ns.get_value() ? 1 : 0,
+                          p_cfg2_ns.get_value() ? 0x2000 : p_iidr.get_value(),
                           p_aidr.get_value());
         const unsigned count = p_fast_channel_count.get_value();
         const unsigned bits = p_fast_channel_word_bits.get_value();
         const unsigned per_group = p_fast_channels_per_group.get_value();
+        if (p_cfg2_ns.get_value() && (channel_count() != 32 || count != 1 ||
+            bits != 32 || per_group != 1 || p_ras_enable.get_value())) {
+            SC_REPORT_FATAL(name(), "invalid Cfg2 non-secure MHU configuration");
+        }
         if ((bits != 32 && bits != 64) || count > 4096 / (bits / 8) ||
             per_group == 0 || per_group > 32 ||
             (count + per_group - 1) / per_group > 32) {
@@ -3673,6 +3808,7 @@ public:
             if (!(control & 2)) {
                 for (unsigned channel = 0; channel < channel_count(); ++channel)
                     busy |= m_frame.status(channel) != 0;
+                busy |= m_fifo.full;
                 if (is_mbx()) {
                     for (auto pending : m_fast_pending) busy |= pending != 0;
                 }
@@ -3729,6 +3865,7 @@ public:
         , p_fast_channel_word_bits("fast_channel_word_bits", 32)
         , p_fast_channels_per_group("fast_channels_per_group", 32)
         , p_ras_enable("ras_enable", false)
+        , p_cfg2_ns("cfg2_ns", false)
         , p_feat_spt0("feat_spt0", 1)
         , p_feat_spt1("feat_spt1", 0)
         , p_iidr("iidr", 0x0000043b)

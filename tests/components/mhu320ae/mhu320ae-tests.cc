@@ -336,10 +336,16 @@ public:
 };
 
 uint32_t access32(TestInitiator& initiator, uint64_t offset, tlm::tlm_command command,
-                  uint32_t value = 0)
+                  uint32_t value = 0, int secure = -1,
+                  tlm::tlm_response_status expected = tlm::TLM_OK_RESPONSE)
 {
     tlm::tlm_generic_payload trans;
     auto data = value;
+    RequestContext context;
+    context.secure_valid = secure >= 0;
+    context.secure = secure == 1;
+    RequestContextTlmExtension extension(context);
+    if (context.secure_valid) trans.set_extension(&extension);
 
     trans.set_address(offset);
     trans.set_command(command);
@@ -350,7 +356,8 @@ uint32_t access32(TestInitiator& initiator, uint64_t offset, tlm::tlm_command co
     sc_core::sc_time delay = sc_core::SC_ZERO_TIME;
     initiator.initiator_socket->b_transport(trans, delay);
 
-    EXPECT_EQ(trans.get_response_status(), tlm::TLM_OK_RESPONSE);
+    if (context.secure_valid) trans.clear_extension(&extension);
+    EXPECT_EQ(trans.get_response_status(), expected);
     return data;
 }
 
@@ -757,6 +764,12 @@ TEST(Mhu320aeTest, RseBl2PowerDomainTransportRespondsAndSignalsAckBit)
                                 cci::cci_value(0x11223344u));
     broker.set_preset_cci_value("limited_pbx.aidr",
                                 cci::cci_value(0x55667788u));
+    for (const std::string name : {"strict_pbx", "strict_mbx"}) {
+        broker.set_preset_cci_value(name + ".cfg2_ns", cci::cci_value(true));
+        broker.set_preset_cci_value(name + ".channel_count", cci::cci_value(32u));
+        broker.set_preset_cci_value(name + ".fast_channel_count", cci::cci_value(1u));
+        broker.set_preset_cci_value(name + ".fast_channels_per_group", cci::cci_value(1u));
+    }
     broker.set_preset_cci_value("strict_pbx.pair",
                                 cci::cci_value(std::string("strict")));
     broker.set_preset_cci_value("strict_pbx.frame",
@@ -1088,18 +1101,52 @@ TEST(Mhu320aeTest, RseBl2PowerDomainTransportRespondsAndSignalsAckBit)
     EXPECT_EQ(pfdi_shmem.read32(SCMI_PAYLOAD), 0u);
     EXPECT_EQ(pfdi_shmem.read32(SCMI_PAYLOAD + sizeof(uint32_t)),
               SCMI_PFDI_MONITOR_VERSION);
-    const uint32_t strict_notify_channel = read32(strict_pbx_bus, DBCH_CFG0);
-    const uint64_t strict_notify_base = 0x1000 +
+    constexpr uint64_t frame = 0x10000;
+    EXPECT_EQ(read32(strict_pbx_bus, 0), 2u);
+    EXPECT_EQ(read32(strict_mbx_bus, 0), 3u);
+    EXPECT_EQ(read32(strict_pbx_bus, frame), 0u);
+    EXPECT_EQ(read32(strict_mbx_bus, frame), 1u);
+    EXPECT_EQ(read32(strict_pbx_bus, CTRL_FEAT_SPT0), 0x1111u);
+    EXPECT_EQ(read32(strict_pbx_bus, frame + CTRL_FEAT_SPT0), 0x1111u);
+    EXPECT_EQ(read32(strict_mbx_bus, frame + CTRL_FEAT_SPT0), 0x101u);
+    EXPECT_EQ(read32(strict_mbx_bus, frame + CTRL_FEAT_SPT1), 1u);
+    EXPECT_EQ(read32(strict_mbx_bus, frame + CTRL_IIDR), 0x2000u);
+    EXPECT_EQ(read32(strict_mbx_bus, frame + DBCH_CFG0), 31u);
+    EXPECT_EQ(read32(strict_mbx_bus, frame + 0x40), 0x04000000u);
+    access32(strict_pbx_bus, 0, tlm::TLM_READ_COMMAND, 0, 0, tlm::TLM_ADDRESS_ERROR_RESPONSE);
+    access32(strict_pbx_bus, 0x110, tlm::TLM_WRITE_COMMAND, 0, 1);
+    access32(strict_pbx_bus, frame, tlm::TLM_READ_COMMAND, 0, 0, tlm::TLM_ADDRESS_ERROR_RESPONSE);
+    access32(strict_pbx_bus, 0x110, tlm::TLM_WRITE_COMMAND, 1, 1);
+    access32(strict_pbx_bus, DBCW_SET, tlm::TLM_WRITE_COMMAND, 1, 1);
+    write32(strict_pbx_bus, frame + 0x3000, 0xdeadbeef);
+    EXPECT_EQ(read32(strict_mbx_bus, frame + 0x3000), 0xdeadbeefu);
+    EXPECT_EQ(read32(strict_mbx_bus, frame + 0x470), 0u);
+    EXPECT_EQ(read32(strict_pbx_bus, frame + 0x30), 0x40401u);
+    EXPECT_EQ(read32(strict_pbx_bus, frame + 0x2024), 4u);
+    write32(strict_pbx_bus, frame + 0x2008, 7);
+    write32(strict_pbx_bus, frame + 0x2000, 0xabcdef01);
+    write32(strict_pbx_bus, frame + 0x2000, 0);
+    EXPECT_EQ(read32(strict_pbx_bus, frame + 0x2024), 0u);
+    EXPECT_EQ(read32(strict_mbx_bus, frame + 0x410), 1u);
+    EXPECT_EQ(read32(strict_mbx_bus, frame + 0x2000), 0xabcdef01u);
+    EXPECT_EQ(read32(strict_mbx_bus, frame + 0x2024), 4u);
+    write32(strict_mbx_bus, frame + 0x2028, 3);
+    EXPECT_EQ(read32(strict_mbx_bus, frame + 0x410), 0u);
+    EXPECT_EQ(read32(strict_pbx_bus, frame + 0x2028), 1u);
+    EXPECT_EQ(read32(strict_pbx_bus, frame + 0x2024), 4u);
+    EXPECT_EQ(read32(strict_pbx_bus, frame + DBCW_ST), 0u);
+    const uint32_t strict_notify_channel = read32(strict_pbx_bus, frame + DBCH_CFG0);
+    const uint64_t strict_notify_base = frame + 0x1000 +
                                         (strict_notify_channel * DBCW_STRIDE);
     write32(strict_pbx_bus, strict_notify_base + (DBCW_SET - 0x1000),
             MHU_NOTIFY_VALUE);
     EXPECT_EQ(read32(strict_pbx_bus, strict_notify_base), MHU_NOTIFY_VALUE);
-    EXPECT_EQ(read32(strict_mbx_bus, DBCW_ST), 0u);
+    EXPECT_EQ(read32(strict_mbx_bus, frame + DBCW_ST), 0u);
     EXPECT_EQ(read32(strict_mbx_bus, strict_notify_base), 0u);
 
     write32(limited_bus, DBCW_SET, 0x1u);
     EXPECT_EQ(read32(limited_bus, DBCW_ST), 0x1u);
-    EXPECT_EQ(read32(strict_mbx_bus, DBCW_ST), 0u);
+    EXPECT_EQ(read32(strict_mbx_bus, frame + DBCW_ST), 0u);
 
     shmem.write32(SCMI_STATUS, 0);
     shmem.write32(SCMI_LENGTH, sizeof(uint32_t));
