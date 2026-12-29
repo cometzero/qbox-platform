@@ -37,6 +37,11 @@ return function(options)
             "&host_ap_rse_mhu_mbx.reset";
         }
 
+        if options.enable_ap_cpus then
+            for cluster=0,3 do
+                table.insert(targets, cluster + 1, "&ap_sbist_cluster"..cluster..".reset_in")
+            end
+        end
         if options.enable_ap_cpus and options.gpu_control then
             table.insert(targets, 1, "&tmex_am.reset")
         end

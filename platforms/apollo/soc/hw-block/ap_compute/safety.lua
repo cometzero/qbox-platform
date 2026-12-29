@@ -7,7 +7,6 @@ local AP_FMU_CL1_BASE = 0x1D100000
 local AP_FMU_CL2_BASE = 0x1D200000
 local AP_FMU_CL3_BASE = 0x1D300000
 local AP_SBIST_CLUSTER0_BASE = 0x140100000
-local AP_SI_CL0_FMU_BASE = 0x2A510000
 local AP_SBIST_SIZE = 0x00100000
 
 local safety = {}
@@ -133,14 +132,13 @@ function safety.define(ctx, platform)
             platform["ap_sbist_cluster" .. cluster] = {
                 moduletype = "apollo_sbist";
                 cpu_base = cluster * 4;
-                fmu_base = AP_SI_CL0_FMU_BASE;
                 target_socket = {
                     address = AP_SBIST_CLUSTER0_BASE + (cluster * 0x04000000);
                     size = AP_SBIST_SIZE;
                     bind = "&system_router.initiator_socket";
                     priority = 0;
                 };
-                fmu_initiator = {bind = "&si_cl0_router.target_socket"};
+                fault_socket = {bind = "&si_cl0_fmu.device_fault_socket"};
                 log_level = 0;
             }
         end
