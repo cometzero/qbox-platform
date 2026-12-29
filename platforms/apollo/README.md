@@ -1474,11 +1474,12 @@ shared systems when the dashboard must remain local-only.
 ## UFS storage
 
 The QVP Baremetal launcher selects the UFS profile through the image
-entries in `.qboxconf`. The AP uses `ufs` at `0x30020000` with SPI 257
-and four `ufs_lu` devices. The host occupies the first legacy block
-aperture and the other three block transports are absent. Virtio network
-and RNG keep their original mappings. The legacy profile remains available
-for configurations that supply no UFS images.
+entries in `.qboxconf`. The AP uses `ufs` at `0x30070000` (64 KiB,
+SPI 262, INTID 294) between virtio net and RNG, with four `ufs_lu`
+devices. Virtio block 0–3 retain `0x30020000`–`0x30050000` and SPIs
+257–260. With UFS enabled, the launcher supplies independent scratch
+disks in `QBOX_APOLLO_VIRTIO_DIR`. Without UFS the original virtio
+disk assignments apply.
 
 The user disk is a 4096-byte sector GPT on LU0. Boot IDs 1 and 2 map to
 LU1 and LU2. The launcher maps `--ufs-boot-lu 0|1` to `bBootLunEn=1|2`.
