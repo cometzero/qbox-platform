@@ -113,6 +113,7 @@ function module.create(ctx, runtime)
             platform.si_cl0_timer_cntctl == nil,
             "duplicate object: platform.si_cl0_timer_cntctl")
         platform.si_cl0_timer_cntctl = {
+            timer_frames = 2;
             moduletype = "host_gtimer";
             args = {"&platform.css_system_counter"};
             target_socket = {

@@ -54,6 +54,7 @@ class zena_reset_ctrl : public sc_core::sc_module
     bool m_ap_ns_watchdog_reset = false;
     bool m_ap_s_watchdog_reset = false;
     bool m_si_watchdog_reset = false;
+    bool m_si_cl1_watchdog_reset = false;
     bool m_ap_power_reset = false;
     bool m_safety_fault_reset = false;
     bool m_vmcu_reset = false;
@@ -253,12 +254,12 @@ class zena_reset_ctrl : public sc_core::sc_module
         update_ap_reset();
     }
 
-    void si_watchdog_changed(bool asserted)
+    void si_watchdog_changed(bool asserted, bool cl1)
     {
         if (asserted) {
             m_rgm_syndrome |= RGM_EXP0RESET;
         }
-        m_si_watchdog_reset = asserted;
+        (cl1 ? m_si_cl1_watchdog_reset : m_si_watchdog_reset) = asserted;
         update_si_reset();
     }
 
@@ -266,7 +267,7 @@ class zena_reset_ctrl : public sc_core::sc_module
     {
         const bool enabled = (m_rgm_mask & RGM_EXP0RESET) != 0;
         if (si_reset.size() != 0) {
-            si_reset->write(m_si_watchdog_reset && enabled);
+            si_reset->write((m_si_watchdog_reset || m_si_cl1_watchdog_reset) && enabled);
         }
     }
 
@@ -287,6 +288,7 @@ public:
     TargetSignalSocket<bool> ap_s_watchdog_reset;
     TargetSignalSocket<bool> ap_power_reset;
     TargetSignalSocket<bool> si_watchdog_reset;
+    TargetSignalSocket<bool> si_cl1_watchdog_reset;
     TargetSignalSocket<bool> safety_fault_reset;
     TargetSignalSocket<bool> vmcu_reset;
     TargetSignalSocket<bool> rse_watchdog_reset;
@@ -306,6 +308,7 @@ public:
         , ap_s_watchdog_reset("ap_s_watchdog_reset")
         , ap_power_reset("ap_power_reset")
         , si_watchdog_reset("si_watchdog_reset")
+        , si_cl1_watchdog_reset("si_cl1_watchdog_reset")
         , safety_fault_reset("safety_fault_reset")
         , vmcu_reset("vmcu_reset")
         , rse_watchdog_reset("rse_watchdog_reset")
@@ -329,7 +332,9 @@ public:
         ap_power_reset.register_value_changed_cb(
             [this](bool value) { ap_power_changed(value); });
         si_watchdog_reset.register_value_changed_cb(
-            [this](bool value) { si_watchdog_changed(value); });
+            [this](bool value) { si_watchdog_changed(value, false); });
+        si_cl1_watchdog_reset.register_value_changed_cb(
+            [this](bool value) { si_watchdog_changed(value, true); });
         safety_fault_reset.register_value_changed_cb(
             [this](bool value) { safety_fault_changed(value); });
         vmcu_reset.register_value_changed_cb([this](bool value) {

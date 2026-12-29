@@ -95,6 +95,7 @@ public:
         bool observed = false;
     };
 
+    cci::cci_param<unsigned> p_timer_frames;
     cci::cci_param<bool> p_counter_base;
     cci::cci_param<bool> p_counter_control;
     cci::cci_param<bool> p_counter_read;

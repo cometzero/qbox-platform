@@ -91,6 +91,7 @@ return function(options)
             "&host_smd_gpio_cold_reset.reset";
             "&host_smd_gpio.reset";
             "&si_cl0_watchdog.reset";
+            "&si_cl1_watchdog.reset";
         }
 
         if options.rse_local_crypto then

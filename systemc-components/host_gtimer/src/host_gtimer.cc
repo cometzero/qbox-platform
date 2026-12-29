@@ -89,6 +89,13 @@ uint32_t host_gtimer::read32(
         return offset == PCTL ? static_cast<uint32_t>(count) :
                                 static_cast<uint32_t>(count >> 32);
     }
+    if (p_timer_frames.get_value() && offset == 8) {
+        // CNTTIDR has one nibble per frame. Only physical timers are present.
+        uint32_t tidr = 0;
+        for (unsigned frame = 0; frame < p_timer_frames.get_value(); ++frame)
+            tidr |= 1u << (4 * frame);
+        return tidr;
+    }
     if (p_counter_base.get_value() && offset == FRQ) {
         return static_cast<uint32_t>(
             m_counter.snapshot().reported_frequency_hz);
@@ -124,6 +131,7 @@ void host_gtimer::write32(
     uint32_t offset, uint32_t value,
     const sc_core::sc_time& effective_time)
 {
+    if (p_timer_frames.get_value() && offset == 8) return;
     if (p_counter_base.get_value() &&
         (offset == P_CVALL || offset == P_CVALH ||
          offset == P_CTL)) {
@@ -389,6 +397,7 @@ host_gtimer::host_gtimer(
     sc_core::sc_module_name name, gs::arm_system_counter& counter)
     : sc_core::sc_module(name)
     , m_counter(counter)
+    , p_timer_frames("timer_frames", 0)
     , p_counter_base("counter_base", false)
     , p_counter_control("counter_control", false)
     , p_counter_read("counter_read", false)
@@ -415,6 +424,8 @@ host_gtimer::host_gtimer(
 
 void host_gtimer::before_end_of_elaboration()
 {
+    if (p_timer_frames.get_value() > 8)
+        SC_REPORT_FATAL(name(), "CNTTIDR supports at most eight frames");
     reset_registers();
     if (p_counter_base.get_value() && irq.size() != 0 &&
         !m_timer_process_registered) {
