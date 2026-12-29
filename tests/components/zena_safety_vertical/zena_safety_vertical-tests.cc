@@ -102,7 +102,7 @@ uint32_t direct32(sc_core::sc_module& module, uint64_t address,
 
 }
 
-TEST(ZenaSafetyVerticalTest, ApuDenialEscalatesAndRecovers)
+TEST(ZenaSafetyVerticalTest, ApuDenialRemainsCriticalUntilSsuReset)
 {
     auto broker = cci::cci_get_global_broker(
         cci::cci_originator("zena_safety_vertical_test"));
@@ -179,6 +179,11 @@ TEST(ZenaSafetyVerticalTest, ApuDenialEscalatesAndRecovers)
     (void)direct32(ssu, 0x804, tlm::TLM_WRITE_COMMAND, 0xbe);
     (void)direct32(ssu, 0x010, tlm::TLM_WRITE_COMMAND, 1u << 30);
     EXPECT_FALSE(fmu_irq.observed.back());
+    EXPECT_EQ(direct32(ssu, 0x010, tlm::TLM_READ_COMMAND), 0u);
+    EXPECT_EQ(direct32(ssu, 0x808, tlm::TLM_READ_COMMAND), 8u);
+    EXPECT_TRUE(reset.observed.back());
+    ssu.reset_in->write(true);
+    EXPECT_EQ(direct32(ssu, 0x808, tlm::TLM_READ_COMMAND), 1u);
     EXPECT_FALSE(reset.observed.back());
 }
 

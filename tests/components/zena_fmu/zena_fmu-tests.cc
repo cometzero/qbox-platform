@@ -53,11 +53,13 @@ constexpr uint32_t IMPDEF_UE = 1u;
 constexpr uint32_t IMPDEF_COUNT_SHIFT = 16;
 constexpr uint32_t IMPDEF_THRESHOLD_SHIFT = 24;
 constexpr uint64_t SSU_ERR_STATUS = 0x010;
+constexpr uint64_t SSU_ERR_IMPDEF = 0x800;
 constexpr uint64_t SSU_SYS_KEY = 0x804;
 constexpr uint64_t SSU_SYS_STATUS = 0x808;
+constexpr uint64_t SSU_SYS_CTRL = 0x810;
 constexpr uint32_t SSU_SYS_KEY_VALUE = 0xbe;
 constexpr uint32_t SSU_STATUS_ERRC = 1u << 3;
-constexpr uint32_t SSU_STATUS_SAFE = 1u << 1;
+constexpr uint32_t SSU_STATUS_TEST = 1u;
 
 class FaultSource : public sc_core::sc_module
 {
@@ -563,6 +565,7 @@ TEST(ZenaFmuTest, FaultSignalsFollowCriticalAndNonCriticalStatus)
     TlmBinder reset_rgm_tlm_binder("reset_rgm_tlm_binder");
     TlmBinder reset_pik_tlm_binder("reset_pik_tlm_binder");
     FaultSource external_source("external_source");
+    FaultSource ssu_reset("ssu_reset");
     FaultSource disabled_source("disabled_source");
     SignalSink critical("critical_sink");
     SignalSink non_critical("non_critical_sink");
@@ -581,6 +584,8 @@ TEST(ZenaFmuTest, FaultSignalsFollowCriticalAndNonCriticalStatus)
     external_source.signal.bind(external_fmu.fault_in);
     external_fmu.critical_irq.bind(external_critical.signal);
     external_fmu.critical_ssu.bind(ssu.critical_in);
+    external_fmu.non_critical_ssu.bind(ssu.non_critical_in);
+    ssu_reset.signal.bind(ssu.reset_in);
     disabled_source.signal.bind(disabled_fmu.fault_in);
     disabled_fmu.critical_irq.bind(disabled_critical.signal);
     ssu.safety_status.bind(reset_ctrl.safety_fault_reset);
@@ -589,8 +594,6 @@ TEST(ZenaFmuTest, FaultSignalsFollowCriticalAndNonCriticalStatus)
     external_fmu.before_end_of_elaboration();
     disabled_fmu.before_end_of_elaboration();
     ssu.before_end_of_elaboration();
-    (void)reset_access32(reset_ctrl, 0x030, tlm::TLM_WRITE_COMMAND,
-                         1u << 24);
     sc_core::sc_start(sc_core::sc_time(1, sc_core::SC_PS));
 
     auto send_level = [&](TlmBinder& producer, unsigned int record, uint32_t value) {
@@ -732,6 +735,33 @@ TEST(ZenaFmuTest, FaultSignalsFollowCriticalAndNonCriticalStatus)
     EXPECT_TRUE(non_critical.observed.back());
     EXPECT_NE(read32(dut, record_offset(1, ERR_STATUS)) & STATUS_UE, 0u);
 
+    // Mirror the CL0 Cfg2 Iris probe, including the default NCR mask.
+    ssu_write32_keyed(ssu, SSU_SYS_CTRL, 0);
+    write32_keyed(external_fmu, record_offset(1, ERR_CTLR), 0x2119);
+    for (const bool enabled : {false, true}) {
+        if (enabled) {
+            ssu_write32_keyed(ssu, SSU_ERR_IMPDEF, 0x73);
+        }
+        write32_keyed(external_fmu, impdef_offset(1), IMPDEF_IE);
+        EXPECT_EQ(ssu_read32(ssu, SSU_SYS_STATUS), enabled ? 4u : 2u);
+        EXPECT_EQ(ssu_read32(ssu, SSU_ERR_STATUS), enabled ? 0x40001001u : 0u);
+        write32_keyed(external_fmu, impdef_offset(1), IMPDEF_IC | 0x180);
+        write32_keyed(external_fmu, record_offset(1, ERR_STATUS), STATUS_V | STATUS_UE);
+    }
+    ssu_write32_keyed(ssu, SSU_ERR_STATUS, STATUS_V);
+    EXPECT_EQ(ssu_read32(ssu, SSU_SYS_STATUS), 4u);
+    EXPECT_EQ(ssu.runtime_esm_status(), 2u);
+    ssu_write32_keyed(ssu, SSU_SYS_CTRL, 0);
+    EXPECT_EQ(ssu_read32(ssu, SSU_SYS_STATUS), 4u);
+    ssu_write32_keyed(ssu, SSU_SYS_CTRL, 0);
+    EXPECT_EQ(ssu_read32(ssu, SSU_SYS_STATUS), 2u);
+    (void)reset_access32(reset_ctrl, 0x030, tlm::TLM_WRITE_COMMAND, 1u << 24);
+    ssu_write32_keyed(ssu, SSU_SYS_CTRL, 1);
+    EXPECT_EQ(ssu.runtime_esm_status(), 4u);
+    EXPECT_EQ(reset_access32(reset_ctrl, 0x020, tlm::TLM_READ_COMMAND) & (1u << 24), 0u);
+    EXPECT_TRUE(safety.observed.empty());
+    ssu_write32_keyed(ssu, SSU_SYS_CTRL, 0);
+    (void)reset_access32(reset_ctrl, 0x030, tlm::TLM_WRITE_COMMAND, 0);
     external_source.write(true);
     disabled_source.write(true);
     sc_core::sc_start(sc_core::sc_time(2, sc_core::SC_PS));
@@ -743,8 +773,7 @@ TEST(ZenaFmuTest, FaultSignalsFollowCriticalAndNonCriticalStatus)
     ASSERT_FALSE(external_critical.observed.empty());
     EXPECT_TRUE(external_critical.observed.back());
     EXPECT_EQ(ssu_read32(ssu, SSU_SYS_STATUS), SSU_STATUS_ERRC);
-    ASSERT_FALSE(safety.observed.empty());
-    EXPECT_TRUE(safety.observed.back());
+    EXPECT_TRUE(safety.observed.empty());
     EXPECT_NE(reset_access32(reset_ctrl, 0x020, tlm::TLM_READ_COMMAND) &
                   (1u << 24),
               0u);
@@ -760,9 +789,18 @@ TEST(ZenaFmuTest, FaultSignalsFollowCriticalAndNonCriticalStatus)
     EXPECT_FALSE(external_critical.observed.back());
 
     ssu_write32_keyed(ssu, SSU_ERR_STATUS, STATUS_V);
-    EXPECT_EQ(ssu_read32(ssu, SSU_SYS_STATUS), SSU_STATUS_SAFE);
-    ASSERT_FALSE(safety.observed.empty());
-    EXPECT_FALSE(safety.observed.back());
+    EXPECT_EQ(ssu_read32(ssu, SSU_ERR_STATUS), 0u);
+    EXPECT_EQ(ssu_read32(ssu, SSU_SYS_STATUS), SSU_STATUS_ERRC);
+    (void)reset_access32(reset_ctrl, 0x030, tlm::TLM_WRITE_COMMAND, 1u << 24);
+    EXPECT_EQ(safety.observed, std::vector<bool>({true}));
+    (void)reset_access32(reset_ctrl, 0x030, tlm::TLM_WRITE_COMMAND, 0);
+    EXPECT_EQ(safety.observed, std::vector<bool>({true, false}));
+    EXPECT_EQ(ssu_read32(ssu, SSU_SYS_STATUS), SSU_STATUS_ERRC);
+    (void)reset_access32(reset_ctrl, 0x030, tlm::TLM_WRITE_COMMAND, 1u << 24);
+    ssu_reset.write(true);
+    sc_core::sc_start(sc_core::sc_time(2, sc_core::SC_PS));
+    EXPECT_EQ(ssu_read32(ssu, SSU_SYS_STATUS), SSU_STATUS_TEST);
+    EXPECT_EQ(safety.observed, std::vector<bool>({true, false, true, false}));
 
     std::ifstream input(event_log);
     ASSERT_TRUE(input.is_open());

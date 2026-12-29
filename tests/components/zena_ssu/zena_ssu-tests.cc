@@ -73,17 +73,18 @@ public:
     }
 };
 
+template <class T>
 class SignalSink : public sc_core::sc_module
 {
 public:
-    TargetSignalSocket<bool> signal;
-    std::vector<bool> observed;
+    TargetSignalSocket<T> signal;
+    std::vector<T> observed;
 
     explicit SignalSink(sc_core::sc_module_name name)
         : sc_core::sc_module(name)
         , signal("signal")
     {
-        signal.register_value_changed_cb([this](bool value) {
+        signal.register_value_changed_cb([this](T value) {
             observed.push_back(value);
         });
     }
@@ -213,45 +214,104 @@ TEST(ZenaSsuTest, TypedFaultInjectionUsesOwnerState)
     EXPECT_NE(read32(dut, ERR_STATUS) & STATUS_V, 0u);
 }
 
-TEST(ZenaSsuTest, FaultInputsSetStatusAndSafetyOutput)
+TEST(ZenaSsuTest, FaultMaskAndRecordDoNotDriveTheFsm)
+{
+    zena_ssu dut("ssu_mask");
+    write32_keyed(dut, ERR_IMPDEF, 0x72);
+    EXPECT_FALSE(dut.inject_fault(true));
+    write32_keyed(dut, ERR_CTRL, 0);
+    EXPECT_FALSE(dut.inject_fault(false));
+    EXPECT_EQ(read32(dut, ERR_STATUS), 0u);
+    EXPECT_EQ(read32(dut, SYS_STATUS), SYS_STATUS_TEST);
+
+    write32_keyed(dut, ERR_CTRL, 1);
+    ASSERT_TRUE(dut.inject_fault(false));
+    EXPECT_EQ(dut.runtime_esm_status(), SYS_STATUS_TEST);
+    write32_keyed(dut, SYS_CTRL, 0);
+    EXPECT_EQ(read32(dut, SYS_STATUS), SYS_STATUS_ERRN);
+    write32_keyed(dut, SYS_CTRL, 0);
+    EXPECT_EQ(read32(dut, SYS_STATUS), SYS_STATUS_SAFE);
+    EXPECT_EQ(read32(dut, ERR_STATUS), 0x40001001u);
+}
+
+TEST(ZenaSsuTest, FmuStateEsmOutputAndResetRequestAreIndependent)
 {
     zena_ssu dut("ssu_fault");
     TlmBinder tlm_binder("tlm_binder");
     FaultSource critical("critical_source");
     FaultSource non_critical("non_critical_source");
-    SignalSink safety("safety_sink");
+    FaultSource reset("reset_source");
+    SignalSink<bool> safety("safety_sink");
+    SignalSink<sc_dt::sc_uint<4>> esm("esm_sink");
 
     tlm_binder.socket.bind(dut.target_socket);
     critical.signal.bind(dut.critical_in);
     non_critical.signal.bind(dut.non_critical_in);
+    reset.signal.bind(dut.reset_in);
     dut.safety_status.bind(safety.signal);
-    dut.before_end_of_elaboration();
+    dut.esm_status.bind(esm.signal);
+    auto advance = [] { sc_core::sc_start(sc_core::sc_time(2, sc_core::SC_PS)); };
+    advance();
+    ASSERT_EQ(esm.observed.size(), 1u);
+    EXPECT_EQ(esm.observed.back(), SYS_STATUS_TEST);
 
-    critical.write(true);
-    sc_core::sc_start(sc_core::sc_time(2, sc_core::SC_PS));
-    EXPECT_EQ(read32(dut, SYS_STATUS), SYS_STATUS_ERRC);
-    EXPECT_NE(read32(dut, ERR_STATUS) & STATUS_V, 0u);
-    ASSERT_FALSE(safety.observed.empty());
-    EXPECT_TRUE(safety.observed.back());
-
+    write32_keyed(dut, SYS_CTRL, 0);
+    ASSERT_EQ(esm.observed.back(), SYS_STATUS_SAFE);
     write32_keyed(dut, ERR_IMPDEF, 0x73u);
     non_critical.write(true);
-    sc_core::sc_start(sc_core::sc_time(2, sc_core::SC_PS));
-    EXPECT_EQ(read32(dut, SYS_STATUS), SYS_STATUS_ERRC);
-    EXPECT_TRUE(safety.observed.back());
-    non_critical.write(false);
-    sc_core::sc_start(sc_core::sc_time(2, sc_core::SC_PS));
-
-    write32_keyed(dut, ERR_STATUS, STATUS_V);
-    EXPECT_EQ(read32(dut, SYS_STATUS), SYS_STATUS_SAFE);
-    ASSERT_FALSE(safety.observed.empty());
-    EXPECT_FALSE(safety.observed.back());
-
-    write32_keyed(dut, ERR_IMPDEF, 0x73u);
-    non_critical.write(true);
-    sc_core::sc_start(sc_core::sc_time(2, sc_core::SC_PS));
+    advance();
     EXPECT_EQ(read32(dut, SYS_STATUS), SYS_STATUS_ERRN);
-    EXPECT_NE(read32(dut, ERR_STATUS) & STATUS_V, 0u);
+    EXPECT_EQ(read32(dut, ERR_STATUS), 0x40001001u);
+    non_critical.write(false);
+    advance();
+    write32_keyed(dut, ERR_STATUS, STATUS_V);
+    EXPECT_EQ(read32(dut, ERR_STATUS), 0u);
+    EXPECT_EQ(read32(dut, SYS_STATUS), SYS_STATUS_ERRN);
+    write32_keyed(dut, SYS_CTRL, 0);
+    EXPECT_EQ(read32(dut, SYS_STATUS), SYS_STATUS_ERRN);
+    EXPECT_EQ(esm.observed.size(), 2u);
+    write32_keyed(dut, SYS_CTRL, 0);
+    EXPECT_EQ(read32(dut, SYS_STATUS), SYS_STATUS_SAFE);
+
+    non_critical.write(true);
+    advance();
+    write32_keyed(dut, SYS_CTRL, 3);
+    EXPECT_EQ(esm.observed.back(), SYS_STATUS_SAFE);
+    write32_keyed(dut, SYS_CTRL, 1);
+    EXPECT_EQ(esm.observed.back(), SYS_STATUS_ERRN);
+    EXPECT_TRUE(safety.observed.empty());
+    critical.write(true);
+    advance();
+    EXPECT_EQ(read32(dut, SYS_STATUS), SYS_STATUS_ERRC);
+    EXPECT_EQ(esm.observed.back(), SYS_STATUS_ERRC);
+    EXPECT_EQ(safety.observed, std::vector<bool>({true}));
+
+    critical.write(false);
+    non_critical.write(false);
+    advance();
+    write32_keyed(dut, ERR_STATUS, STATUS_V);
+    EXPECT_EQ(read32(dut, ERR_STATUS), 0u);
+    write32_keyed(dut, SYS_CTRL, 0);
+    write32_keyed(dut, SYS_CTRL, 1);
+    EXPECT_TRUE(dut.inject_fault(false));
+    EXPECT_EQ(read32(dut, SYS_STATUS), SYS_STATUS_ERRC);
+    EXPECT_EQ(esm.observed.size(), 4u);
+    EXPECT_EQ(safety.observed, std::vector<bool>({true}));
+
+    reset.write(true);
+    advance();
+    EXPECT_FALSE(dut.inject_fault(true));
+    write32_keyed(dut, SYS_CTRL, 2);
+    EXPECT_EQ(read32(dut, SYS_STATUS), SYS_STATUS_TEST);
+    EXPECT_EQ(read32(dut, ERR_STATUS), 0u);
+    EXPECT_EQ(read32(dut, ERR_IMPDEF), 0x71u);
+    EXPECT_EQ(esm.observed.back(), SYS_STATUS_TEST);
+    EXPECT_EQ(safety.observed, std::vector<bool>({true, false}));
+    reset.write(false);
+    advance();
+    write32_keyed(dut, SYS_CTRL, 2);
+    EXPECT_EQ(esm.observed.back(), SYS_STATUS_ERRC);
+    EXPECT_EQ(safety.observed, std::vector<bool>({true, false, true}));
 }
 
 int sc_main(int argc, char* argv[])

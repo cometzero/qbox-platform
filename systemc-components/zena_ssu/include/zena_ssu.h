@@ -47,7 +47,6 @@ class zena_ssu : public sc_core::sc_module
     static constexpr uint32_t ERR_STATUS_IERR_MASK = 0x00001f00;
     static constexpr uint32_t ERR_STATUS_OF = 1u << 27;
     static constexpr uint32_t ERR_STATUS_V = 1u << 30;
-    static constexpr uint32_t ERR_STATUS_W1C_MASK = ERR_STATUS_V | ERR_STATUS_OF;
     static constexpr uint32_t ERR_STATUS_RW_WHEN_VALID_MASK = ERR_STATUS_SERR_MASK | ERR_STATUS_IERR_MASK;
     static constexpr uint32_t ERR_STATUS_IERR_INC_SEQ = 1u << 9;
     static constexpr uint32_t ERR_STATUS_IERR_ERR_IN = 1u << 12;
@@ -73,7 +72,8 @@ class zena_ssu : public sc_core::sc_module
     uint32_t m_status_detail = 0;
     bool m_unlocked = false;
     unsigned int m_trace_count = 0;
-    bool m_safety_status = false;
+    uint32_t m_esm_status = SYS_STATUS_TEST;
+    bool m_ncr_pending = false;
 
     static bool is_supported_length(unsigned int len)
     {
@@ -105,12 +105,11 @@ class zena_ssu : public sc_core::sc_module
         if ((m_err_impdef & IMPDEF_INC_SEQ) != 0) {
             m_err_status |= ERR_STATUS_V | ERR_STATUS_IERR_INC_SEQ | ERR_STATUS_SERR_SW;
         }
-        update_output();
     }
 
     bool set_fault(bool critical)
     {
-        if ((m_err_ctrl & ERR_CTRL_ED) == 0) {
+        if (reset_in.read() || (m_err_ctrl & ERR_CTRL_ED) == 0) {
             return false;
         }
 
@@ -123,51 +122,54 @@ class zena_ssu : public sc_core::sc_module
         }
 
         m_err_status |= ERR_STATUS_V | ERR_STATUS_IERR_ERR_IN | ERR_STATUS_SERR_SW;
-        if (m_sys_status != SYS_STATUS_ERRC) {
-            m_sys_status = critical ? SYS_STATUS_ERRC : SYS_STATUS_ERRN;
+        if (critical) {
+            m_sys_status = SYS_STATUS_ERRC;
+            report_status();
+        } else if (m_sys_status != SYS_STATUS_ERRC) {
+            // Software decides whether to report an FMU non-critical fault to the ESM.
+            m_sys_status = SYS_STATUS_ERRN;
+            m_ncr_pending = true;
         }
-        update_output();
         return true;
     }
 
     void write_status(uint32_t value)
     {
-        m_err_status &= ~(value & ERR_STATUS_W1C_MASK);
-
-        if (m_err_status & ERR_STATUS_V) {
+        if (value & ERR_STATUS_V) {
+            m_err_status = 0;
+        } else if (m_err_status & ERR_STATUS_V) {
+            m_err_status &= ~(value & ERR_STATUS_OF);
             m_err_status = (m_err_status & ~ERR_STATUS_RW_WHEN_VALID_MASK) |
                            (value & ERR_STATUS_RW_WHEN_VALID_MASK);
         }
-
-        if ((m_err_status & ERR_STATUS_V) == 0 &&
-            (m_sys_status == SYS_STATUS_ERRC || m_sys_status == SYS_STATUS_ERRN)) {
-            m_sys_status = SYS_STATUS_SAFE;
-        }
-
-        update_output();
     }
 
     void write_sys_ctrl(uint32_t value)
     {
+        if (m_sys_status == SYS_STATUS_ERRC) {
+            return;
+        }
+
+        // Cfg2 gives a pending FMU non-critical event priority over the first sw_safe.
+        const bool ncr = m_ncr_pending;
+        m_ncr_pending = false;
         switch (value & 0x3u) {
         case 0:
-            if (m_sys_status != SYS_STATUS_ERRC) {
-                m_sys_status = SYS_STATUS_SAFE;
+            if (ncr) {
+                return;
             }
+            m_sys_status = SYS_STATUS_SAFE;
             break;
         case 1:
-            if (m_sys_status != SYS_STATUS_ERRC) {
-                m_sys_status = SYS_STATUS_ERRN;
-            }
+            m_sys_status = SYS_STATUS_ERRN;
             break;
         case 2:
             m_sys_status = SYS_STATUS_ERRC;
             break;
         default:
-            break;
+            return;
         }
-
-        update_output();
+        report_status();
     }
 
     uint32_t pidcid_value(uint32_t offset) const
@@ -222,6 +224,9 @@ class zena_ssu : public sc_core::sc_module
 
     void write32(uint32_t offset, uint32_t value)
     {
+        if (reset_in.read()) {
+            return;
+        }
         if (offset == SYS_KEY) {
             m_unlocked = (value == SYS_KEY_VALUE);
             if (!m_unlocked) {
@@ -237,14 +242,12 @@ class zena_ssu : public sc_core::sc_module
         switch (offset) {
         case ERR_CTRL:
             m_err_ctrl = value & ERR_CTRL_ED;
-            update_output();
             break;
         case ERR_STATUS:
             write_status(value);
             break;
         case ERR_IMPDEF:
             m_err_impdef = (m_err_impdef & ~IMPDEF_RW_MASK) | (value & IMPDEF_RW_MASK);
-            update_output();
             break;
         case SYS_CTRL:
             write_sys_ctrl(value);
@@ -327,20 +330,24 @@ class zena_ssu : public sc_core::sc_module
         m_sys_status = SYS_STATUS_TEST;
         m_status_detail = 0;
         m_unlocked = false;
-        m_safety_status = false;
-        update_output();
+        m_ncr_pending = false;
+        report_status();
     }
 
-    void update_output()
+    void report_status()
     {
-        const bool value = (m_sys_status == SYS_STATUS_ERRC || m_sys_status == SYS_STATUS_ERRN);
-        if (value == m_safety_status) {
+        if (m_esm_status == m_sys_status) {
             return;
         }
 
-        m_safety_status = value;
-        if (safety_status.size() != 0) {
-            safety_status->write(m_safety_status);
+        const bool was_critical = m_esm_status == SYS_STATUS_ERRC;
+        m_esm_status = m_sys_status;
+        if (esm_status.size() != 0) {
+            esm_status->write(m_esm_status);
+        }
+        const bool critical = m_esm_status == SYS_STATUS_ERRC;
+        if (was_critical != critical && safety_status.size() != 0) {
+            safety_status->write(critical);
         }
     }
 
@@ -361,6 +368,9 @@ public:
     tlm_utils::simple_target_socket<zena_ssu, DEFAULT_TLM_BUSWIDTH> target_socket;
     TargetSignalSocket<bool> critical_in;
     TargetSignalSocket<bool> non_critical_in;
+    TargetSignalSocket<bool> reset_in{"reset_in"};
+    InitiatorSignalSocket<sc_dt::sc_uint<4>> esm_status{"esm_status"};
+    // Existing Apollo reset-controller input. RGM masks the AP reset separately.
     InitiatorSignalSocket<bool> safety_status;
 
     bool inject_fault(bool critical)
@@ -375,6 +385,7 @@ public:
     }
 
     uint32_t runtime_system_status() const { return m_sys_status; }
+    uint32_t runtime_esm_status() const { return m_esm_status; }
 
     explicit zena_ssu(sc_core::sc_module_name name)
         : sc_core::sc_module(name)
@@ -399,6 +410,11 @@ public:
         target_socket.register_b_transport(this, &zena_ssu::b_transport);
         target_socket.register_transport_dbg(this, &zena_ssu::transport_dbg);
 
+        reset_in.register_value_changed_cb([this](bool asserted) {
+            if (asserted) {
+                reset_registers();
+            }
+        });
         critical_in.register_value_changed_cb([this](bool value) {
             if (value) {
                 set_fault(true);
@@ -414,6 +430,14 @@ public:
     void before_end_of_elaboration() override
     {
         reset_registers();
+    }
+
+    void start_of_simulation() override
+    {
+        if (esm_status.size() != 0) {
+            // TargetSignalSocket notifies immediately, which requires the evaluation phase.
+            sc_core::sc_spawn([this] { esm_status->write(m_esm_status); });
+        }
     }
 
     void b_transport(tlm::tlm_generic_payload& trans, sc_core::sc_time& delay)

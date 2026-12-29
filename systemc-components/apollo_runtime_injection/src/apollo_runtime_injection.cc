@@ -607,6 +607,8 @@ gs::RuntimeTargetSnapshotReply apollo_runtime_injection::target_snapshot(
                 static_cast<uint64_t>(
                     m_ssu.runtime_system_status())));
         reply.value.values.emplace(
+            "esm_status", RuntimeActionValue(static_cast<uint64_t>(m_ssu.runtime_esm_status())));
+        reply.value.values.emplace(
             "generation", RuntimeActionValue(m_generation));
         return reply;
     }

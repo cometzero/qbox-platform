@@ -400,8 +400,10 @@ class ApolloRuntimeInjectionTest : public TestBench
         const auto faulted = m_service.submit(fault);
         TEST_ASSERT(faulted.ok());
         TEST_ASSERT(faulted.value.state == RuntimeActionState::COMPLETED);
-        TEST_ASSERT(snapshot_bool(m_service.target_snapshot(
-            "apollo.event.si-cl0-ssu-fault"), "fault_active"));
+        const auto ssu = m_service.target_snapshot("apollo.event.si-cl0-ssu-fault");
+        TEST_ASSERT(snapshot_bool(ssu, "fault_active"));
+        TEST_ASSERT(snapshot_u64(ssu, "system_status") == 8);
+        TEST_ASSERT(snapshot_u64(ssu, "esm_status") == 8);
 
         uint32_t view = 1;
         tlm::tlm_generic_payload view_write;
