@@ -101,6 +101,7 @@ class gicx00_multiview : public sc_core::sc_module
     std::array<uint32_t, REDIST_COUNT> m_redist_fctlr {};
     uint32_t m_dist_fctlr = 0;
     unsigned int m_trace_count = 0;
+    unsigned int m_spi_trace_count = 0;
     bool m_reset_asserted = false;
     bool m_policy_dirty = true;
     gic720ae_ras m_ras;
@@ -462,7 +463,15 @@ class gicx00_multiview : public sc_core::sc_module
     {
         auto emit = [this, index](unsigned target, bool level) {
             auto& output = target == 2 ? internal_spi_view2 : internal_spi;
-            if (output.size()) output->write(uint64_t(index) | (uint64_t(level) << 32));
+            if (!output.size()) return;
+            output->write(uint64_t(index) | (uint64_t(level) << 32));
+            if (p_trace && m_spi_trace_count < p_trace_limit) {
+                ++m_spi_trace_count;
+                const auto count = p_spi_count.get_value();
+                const auto id = index < count ? SPI_BASE_INTID + index : ESPI_BASE_INTID + index - count;
+                std::cerr << name() << " route intid=" << std::dec << id << " view=" << target
+                          << " level=" << unsigned(level) << std::endl;
+            }
         };
         auto& previous = m_driven_view[index];
         if (previous == view) return;
