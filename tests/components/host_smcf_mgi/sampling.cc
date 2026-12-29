@@ -33,7 +33,6 @@ struct sampling_bench : sc_core::sc_module
         mgi.irq.bind(irq);
         mgi.p_data_width_bits = 8;
         mgi.p_packed = true;
-        mgi.p_clock_period_ns = 1;
         mgi.p_sample_words = std::vector<uint32_t>{0x03020100, 0x07060504, 0x0b0a0908};
         irq.register_value_changed_cb([this](bool state) { level = state; });
         ram.register_b_transport(this, &sampling_bench::dma_write);
@@ -88,12 +87,13 @@ TEST(SmcfSampling, ProgrammedDmaIrqAndCountPublication)
     tb.write(0x168, 0x420);           // Count ID and end ID, followed by data.
     tb.write(0x160, 1);
     tb.write(0x038, 1);               // Periodic sampling.
-    tb.write(0x040, 30);
+    tb.write(0x040, 8'000'000);       // Apollo SI0, 125 MHz REFCLK.
     tb.write(0x048, 10);
     tb.write(0x030, 1);
-    run(8);
+    auto deadline = sc_core::sc_time_stamp() + sc_core::sc_time(80, sc_core::SC_NS);
+    run(79);
     EXPECT_TRUE(tb.writes.empty());
-    run(11);
+    run(10);
     EXPECT_EQ(tb.writes, (std::vector<uint64_t>{0, 4, 8, 12, 16, 4}));
     EXPECT_EQ(tb.buffer, (std::array<uint32_t, 5>{0x80000001, 0x80000001,
                                                   0x03020100, 0x07060504, 0x0b0a0908}));
@@ -107,16 +107,23 @@ TEST(SmcfSampling, ProgrammedDmaIrqAndCountPublication)
     run(1);
     EXPECT_FALSE(tb.level);
     EXPECT_EQ(tb.read(0x100), sample_irq);
-    run(36);
-    EXPECT_EQ(tb.writes.size(), 12u);
-    EXPECT_EQ(tb.read(0xf48), 0x80000002u);
-    EXPECT_EQ(tb.buffer[0], tb.buffer[1]);
-    EXPECT_TRUE(tb.level);
+    for (unsigned frame = 2; frame <= 4; ++frame) {
+        deadline += sc_core::sc_time(64, sc_core::SC_MS);
+        sc_core::sc_start(deadline - sc_core::sc_time_stamp() - sc_core::sc_time(1, sc_core::SC_NS));
+        EXPECT_EQ(tb.writes.size(), 6u * (frame - 1));
+        EXPECT_FALSE(tb.level);
+        run(8); // One ns to the sample, then six 1 ns DMA writes and IRQ.
+        EXPECT_EQ(tb.writes.size(), 6u * frame);
+        EXPECT_EQ(tb.read(0xf48), 0x80000000u | frame);
+        EXPECT_EQ(tb.buffer[0], tb.buffer[1]);
+        EXPECT_TRUE(tb.level);
+        tb.write(0x100, ~0u);
+    }
 
     tb.write(0x030, 0);
-    run(50);
-    EXPECT_EQ(tb.writes.size(), 12u);
-    tb.write(0x100, ~0u);
+    run(65'000'000);
+    EXPECT_EQ(tb.writes.size(), 24u);
+    tb.mgi.p_clock_period_ns = 1;
     tb.write(0x038, 0);               // One manual sample.
     tb.write(0x110, ~(1u << 4));      // Observe the error source.
     tb.reject_data = true;
