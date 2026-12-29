@@ -1655,7 +1655,7 @@ default-deploy endpoint contamination.
 
 `QBOX_APOLLO_FAULT_EVENT_TEST=true` enables a test-only event observer without
 adding an MMIO aperture. The SMMU event-queue level is passed through
-`signal_fanout` to its normal GIC SPI 65 sink and to a separate `zena_fmu`
+`signal_fanout` to its normal GIC SPI 68 sink and to a separate `zena_fmu`
 observer. Set `QBOX_APOLLO_FAULT_EVENT_LOG` to write the ordered event JSON.
 
 ```bash
