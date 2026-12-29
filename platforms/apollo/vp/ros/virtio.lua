@@ -23,84 +23,55 @@ function virtio.define(ctx, platform, hw)
     local options = ctx.options
     local ROS_MMIO_SIZE = hw.ROS_MMIO_SIZE
 
-    assert(platform.ap_virtioblk_0 == nil, "duplicate Apollo object")
-    if options.enable_ap_cpus then
-        platform.ap_virtioblk_0 = {
-            moduletype = "virtio_mmio_blk";
+    local function drive(path)
+        return "file=" .. path:gsub(",", ",,") .. ",format=raw,if=none,cache=writeback"
+    end
+
+    if options.enable_ap_cpus and options.ufs then
+        -- The UFS controller replaces all four block transports on QVP.
+        platform.ap_ufs = {
+            moduletype = "ufs";
             args = {"&platform.ap_qemu_inst"};
             mem = {
                 address = ROS_VIRTIO_BLOCK_BASES[1];
                 size = ROS_MMIO_SIZE;
                 bind = "&host_router.initiator_socket";
-                mirror_4k_aperture = true;
             };
             irq_out = {bind = "&ap_gic.spi_in_" .. ROS_VIRTIO_BLOCK_SPIS[1]};
-            blkdev_str = "file=" .. options.ap_virtio.disk_image .. ",format=raw,if=none,cache=writeback";
-            trace = options.ap_virtio.trace;
-            trace_file = options.ap_virtio.trace_file;
-            trace_limit = options.ap_virtio.trace_limit;
-            trace_filter = options.ap_virtio.trace_filter;
+            serial = "ApolloUFS";
+            boot_lun = options.ufs.boot_lun;
+            rpmb = drive(options.ufs.rpmb);
         }
-    end
-
-    assert(platform.ap_virtioblk_1 == nil, "duplicate Apollo object")
-    if options.enable_ap_cpus then
-        platform.ap_virtioblk_1 = {
-            moduletype = "virtio_mmio_blk";
-            args = {"&platform.ap_qemu_inst"};
-            mem = {
-                address = ROS_VIRTIO_BLOCK_BASES[2];
-                size = ROS_MMIO_SIZE;
-                bind = "&host_router.initiator_socket";
-                mirror_4k_aperture = true;
-            };
-            irq_out = {bind = "&ap_gic.spi_in_" .. ROS_VIRTIO_BLOCK_SPIS[2]};
-            blkdev_str = "file=" .. options.ap_virtio.extra_disk_images[1] .. ",format=raw,if=none,cache=writeback";
-            trace = options.ap_virtio.trace;
-            trace_file = options.ap_virtio.trace_file;
-            trace_limit = options.ap_virtio.trace_limit;
-            trace_filter = options.ap_virtio.trace_filter;
-        }
-    end
-
-    assert(platform.ap_virtioblk_2 == nil, "duplicate Apollo object")
-    if options.enable_ap_cpus then
-        platform.ap_virtioblk_2 = {
-            moduletype = "virtio_mmio_blk";
-            args = {"&platform.ap_qemu_inst"};
-            mem = {
-                address = ROS_VIRTIO_BLOCK_BASES[3];
-                size = ROS_MMIO_SIZE;
-                bind = "&host_router.initiator_socket";
-                mirror_4k_aperture = true;
-            };
-            irq_out = {bind = "&ap_gic.spi_in_" .. ROS_VIRTIO_BLOCK_SPIS[3]};
-            blkdev_str = "file=" .. options.ap_virtio.extra_disk_images[2] .. ",format=raw,if=none,cache=writeback";
-            trace = options.ap_virtio.trace;
-            trace_file = options.ap_virtio.trace_file;
-            trace_limit = options.ap_virtio.trace_limit;
-            trace_filter = options.ap_virtio.trace_filter;
-        }
-    end
-
-    assert(platform.ap_virtioblk_3 == nil, "duplicate Apollo object")
-    if options.enable_ap_cpus then
-        platform.ap_virtioblk_3 = {
-            moduletype = "virtio_mmio_blk";
-            args = {"&platform.ap_qemu_inst"};
-            mem = {
-                address = ROS_VIRTIO_BLOCK_BASES[4];
-                size = ROS_MMIO_SIZE;
-                bind = "&host_router.initiator_socket";
-                mirror_4k_aperture = true;
-            };
-            irq_out = {bind = "&ap_gic.spi_in_" .. ROS_VIRTIO_BLOCK_SPIS[4]};
-            blkdev_str = "file=" .. options.ap_virtio.extra_disk_images[3] .. ",format=raw,if=none,cache=writeback";
-            trace = options.ap_virtio.trace;
-            trace_file = options.ap_virtio.trace_file;
-            trace_limit = options.ap_virtio.trace_limit;
-            trace_filter = options.ap_virtio.trace_filter;
-        }
+        for lun = 0, 3 do
+            platform["ap_ufs_lu_" .. lun] = {
+                moduletype = "ufs_lu";
+                args = {"&platform.ap_qemu_inst", "&platform.ap_ufs"};
+                lun = lun;
+                boot_id = (lun == 1 or lun == 2) and lun or 0;
+                blkdev_str = drive(options.ufs.images[lun]);
+            }
+        end
+    elseif options.enable_ap_cpus then
+        for i = 0, ROS_BLOCK_DEVICE_COUNT - 1 do
+            local image = i == 0 and options.ap_virtio.disk_image or options.ap_virtio.extra_disk_images[i]
+            assert(platform["ap_virtioblk_" .. i] == nil, "duplicate Apollo object")
+            platform["ap_virtioblk_" .. i] = {
+                moduletype = "virtio_mmio_blk";
+                args = {"&platform.ap_qemu_inst"};
+                mem = {
+                    address = ROS_VIRTIO_BLOCK_BASES[i + 1];
+                    size = ROS_MMIO_SIZE;
+                    bind = "&host_router.initiator_socket";
+                    mirror_4k_aperture = true;
+                };
+                irq_out = {bind = "&ap_gic.spi_in_" .. ROS_VIRTIO_BLOCK_SPIS[i + 1]};
+                blkdev_str = drive(image);
+                trace = options.ap_virtio.trace;
+                trace_file = options.ap_virtio.trace_file;
+                trace_limit = options.ap_virtio.trace_limit;
+                trace_filter = options.ap_virtio.trace_filter;
+            }
+        end
     end
 
     assert(platform.ap_virtionet_0 == nil, "duplicate Apollo object")
@@ -159,7 +130,8 @@ virtio.map = {
 }
 
 function virtio.bind_ap_view_targets(platform, bind_ap_target)
-    for i = 0, (4-1) do
+    if platform.ap_ufs then bind_ap_target(platform.ap_ufs.mem) end
+    for i = 0, ROS_BLOCK_DEVICE_COUNT - 1 do
         local virtio = platform["ap_virtioblk_" .. i]
         if virtio ~= nil and virtio.mem ~= nil then
             bind_ap_target(virtio.mem)
@@ -175,7 +147,8 @@ function virtio.bind_ap_view_targets(platform, bind_ap_target)
 end
 
 function virtio.lower_decode_priorities(platform, lower_decode_priority, priority)
-    for i = 0, (4-1) do
+    if platform.ap_ufs then lower_decode_priority(platform.ap_ufs.mem, priority) end
+    for i = 0, ROS_BLOCK_DEVICE_COUNT - 1 do
         local virtio = platform["ap_virtioblk_" .. i]
         if virtio ~= nil and virtio.mem ~= nil then
             lower_decode_priority(virtio.mem, priority)

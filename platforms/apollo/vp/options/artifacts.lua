@@ -26,6 +26,21 @@ return function(options, apollo_dir)
         trace_limit = tonumber(options.getenv_or("QBOX_RDASPEN_VIRTIO_TRACE_LIMIT", "4096"));
         trace_filter = options.getenv_or("QBOX_RDASPEN_VIRTIO_TRACE_FILTER", "control");
     }
+    local boot0 = os.getenv("QBOX_APOLLO_UFS_BOOT0")
+    if boot0 then
+        local boot_lun = tonumber(options.getenv_or("QBOX_APOLLO_UFS_BOOT_LUN", "1"))
+        assert(boot_lun == 1 or boot_lun == 2, "invalid bBootLunEn")
+        options.ufs = {
+            boot_lun = boot_lun;
+            rpmb = assert(os.getenv("QBOX_APOLLO_UFS_RPMB"));
+            images = {
+                [0] = options.ap_virtio.disk_image;
+                boot0;
+                assert(os.getenv("QBOX_APOLLO_UFS_BOOT1"));
+                options.ap_virtio.extra_disk_images[1];
+            };
+        }
+    end
     options.host_si_cl0_sram_map_file = options.getenv_or(
         "QBOX_RDASPEN_HOST_SI_CL0_SRAM_MAP_FILE",
         "")

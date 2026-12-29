@@ -79,7 +79,7 @@ return function(ctx)
     end
 
     -- Keep DT-described slots readable; DeviceID zero means no virtio device.
-    local first_empty = ctx.getenv_or("QBOX_RDASPEN_ROOTFS", "") == "" and 0 or 1
+    local first_empty = platform.ap_ufs and 4 or ctx.getenv_or("QBOX_RDASPEN_ROOTFS", "") == "" and 0 or 1
     for i=first_empty,3 do
         local mem = platform["ap_virtioblk_"..i].mem
         platform["ap_virtioblk_"..i] = {

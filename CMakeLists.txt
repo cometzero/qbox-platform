@@ -250,6 +250,8 @@ set(QBOX_APOLLO_REQUIRED_TARGETS
     qemu_pcie_epc
     qemu_pcie_test_ep
     nvme
+    ufs
+    ufs_lu
     virtio_net_pci
     virtio_mmio_blk
     virtio_mmio_net
