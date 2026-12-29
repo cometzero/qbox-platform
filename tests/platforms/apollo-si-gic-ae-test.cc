@@ -113,6 +113,8 @@ public:
         m_router.add_target(m_front.view1_redists, REDIST, 0x80000);
         m_router.add_target(m_front.view2_dist, 0x21000000, 0x10000);
         m_router.add_target(m_front.view2_redists, 0x21080000, 0x140000);
+        m_front.internal_spi.bind(m_gic.internal_spi);
+        m_front.internal_spi_view2.bind(m_gic1.internal_spi);
         m_backend.add_initiator(m_front.backend_socket);
         m_backend.add_target(m_gic.dist_iface, 0x60000000, 0x200000);
         m_backend.add_target(m_gic1.dist_iface, 0x60200000, 0x200000);
@@ -148,6 +150,12 @@ public:
 
     void mmio_write(int, uint64_t address, uint64_t data, size_t size) override
     {
+        if (size == 8 && address == 48) {
+            m_front.spi_in[1]->write(data & 1);
+            m_front.espi_in[1023]->write(data & 2);
+            m_gic.eppi_in[0][63]->write(data & 4);
+            return;
+        }
         if (size != 8 || address >= 48 || address % 8) {
             m_results[3].store(2);
         } else m_results[address / 8].store(data);

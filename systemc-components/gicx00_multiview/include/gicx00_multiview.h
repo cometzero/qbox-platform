@@ -42,6 +42,9 @@ class gicx00_multiview : public sc_core::sc_module
     static constexpr unsigned int DEFAULT_SPI_COUNT = 960;
     static constexpr uint32_t SPI_BASE_INTID = 32;
     static constexpr uint32_t SPI_LIMIT_INTID = 992;
+    static constexpr uint32_t ESPI_BASE_INTID = 4096;
+    static constexpr uint32_t GICD_IVIEWRE_BASE = 0xf800;
+    static constexpr uint32_t GICD_CTLR = 0x0000;
     static constexpr uint32_t GICD_CTLR_DS = 1u << 6;
     static constexpr uint32_t GICD_CTLR_ENABLE_GRP1NS = 1u << 1;
     static constexpr uint32_t GICD_CTLR_GROUP_ENABLE_MASK = 0x7;
@@ -77,12 +80,17 @@ class gicx00_multiview : public sc_core::sc_module
             tlm::tlm_base_protocol_types, sc_core::SC_ZERO_OR_MORE_BOUND>;
 
     std::array<uint32_t, GICD_IVIEWR_LAST + 1> m_iviewr {};
+    std::array<uint32_t, 64> m_iviewre {};
     std::array<uint32_t, REDIST_COUNT> m_viewr {};
     std::array<uint32_t, 3> m_ctlr_view {};
     std::array<uint32_t, 3> m_dprir {};
     // Wire levels are retained only to make ownership mux handoff coherent;
     // architectural pending/active/enable state remains in the backend GIC.
     std::array<std::vector<bool>, 2> m_injection_levels;
+    // Physical SI inputs are upstream of the view split. Retain the wire
+    // state so a high line follows IVIEWR without creating a second edge.
+    std::vector<bool> m_physical_levels;
+    std::vector<uint8_t> m_driven_view;
     std::array<uint32_t, 32> m_spi_error {};
     std::array<uint32_t, 32> m_spi_diagnostic {};
     std::array<uint32_t, 32> m_spi_group_error {};
@@ -129,6 +137,7 @@ class gicx00_multiview : public sc_core::sc_module
         m_ras.reset();
         update_ras_irqs();
         m_iviewr.fill(0);
+        m_iviewre.fill(0);
         m_viewr.fill(0);
         m_ctlr_view.fill(0);
         m_dprir.fill(0);
@@ -147,6 +156,9 @@ class gicx00_multiview : public sc_core::sc_module
     void reset_model()
     {
         reset_registers();
+        for (size_t index = 0; index < m_driven_view.size(); ++index) {
+            if (m_driven_view[index]) drive_spi(index, 0);
+        }
         for (auto& levels : m_injection_levels) {
             std::fill(levels.begin(), levels.end(), false);
         }
@@ -420,7 +432,9 @@ class gicx00_multiview : public sc_core::sc_module
 
         const uint32_t index =
             static_cast<uint32_t>((offset - GICD_IVIEWR_BASE) / sizeof(uint32_t));
-        return index >= GICD_IVIEWR_FIRST && index <= GICD_IVIEWR_LAST;
+        return (index >= GICD_IVIEWR_FIRST && index <= GICD_IVIEWR_LAST) ||
+            (offset >= GICD_IVIEWRE_BASE &&
+             offset - GICD_IVIEWRE_BASE < p_espi_count.get_value() / 4);
     }
 
     bool is_iviewr_window(uint64_t offset) const
@@ -430,6 +444,11 @@ class gicx00_multiview : public sc_core::sc_module
 
     uint32_t owner_for_intid(uint32_t intid) const
     {
+        if (intid >= ESPI_BASE_INTID) {
+            const uint32_t index = intid - ESPI_BASE_INTID;
+            if (index >= p_espi_count.get_value()) return 0;
+            return (m_iviewre[index / 16] >> (2 * (index % 16))) & 3u;
+        }
         if (intid < SPI_BASE_INTID || intid >= SPI_LIMIT_INTID) {
             return 0;
         }
@@ -439,21 +458,39 @@ class gicx00_multiview : public sc_core::sc_module
         return (m_iviewr[index] >> shift) & 0x3u;
     }
 
+    void drive_spi(unsigned index, unsigned view)
+    {
+        auto emit = [this, index](unsigned target, bool level) {
+            auto& output = target == 2 ? internal_spi_view2 : internal_spi;
+            if (output.size()) output->write(uint64_t(index) | (uint64_t(level) << 32));
+        };
+        auto& previous = m_driven_view[index];
+        if (previous == view) return;
+        if (previous) emit(previous, false);
+        previous = view;
+        if (view) emit(view, true);
+    }
+
     void refresh_spi_owner(uint32_t intid)
     {
         if (intid < SPI_BASE_INTID) {
             return;
         }
-        const unsigned int index = intid - SPI_BASE_INTID;
-        if (index >= spi_out.size() || spi_out[index].size() == 0) {
-            return;
-        }
-
+        const bool extended = intid >= ESPI_BASE_INTID;
+        const unsigned int index = extended ?
+            p_spi_count.get_value() + intid - ESPI_BASE_INTID : intid - SPI_BASE_INTID;
+        if (index >= m_driven_view.size() || (!extended && intid >= SPI_LIMIT_INTID)) return;
         const uint32_t owner = owner_for_intid(intid);
-        const bool level = owner >= 1 && owner <= 2 &&
-            !(spi_contained(intid / 32) & (1u << (intid % 32))) ?
-            m_injection_levels[owner - 1][index] : false;
-        spi_out[index]->write(level);
+        const bool enabled = owner >= 1 && owner <= 2 && !m_reset_asserted &&
+            (extended || !(spi_contained(intid / 32) & (1u << (intid % 32))));
+        if (p_backend_view2_dist_base.get_value()) {
+            const bool high = m_physical_levels[index] ||
+                intid == m_ras_asserted[0] || intid == m_ras_asserted[1];
+            drive_spi(index, enabled && high ? owner : 0);
+        }
+        if (index < spi_out.size() && spi_out[index].size()) {
+            spi_out[index]->write(enabled && m_injection_levels[owner - 1][index]);
+        }
     }
 
     bool access_iviewr(tlm::tlm_generic_payload& trans, bool debug)
@@ -479,18 +516,20 @@ class gicx00_multiview : public sc_core::sc_module
             return true;
         }
 
-        const uint32_t index =
-            static_cast<uint32_t>((offset - GICD_IVIEWR_BASE) /
-                                  sizeof(uint32_t));
+        const bool extended = offset >= GICD_IVIEWRE_BASE;
+        const uint32_t base = extended ? GICD_IVIEWRE_BASE : GICD_IVIEWR_BASE;
+        const uint32_t index = (offset - base) / sizeof(uint32_t);
+        auto& reg = extended ? m_iviewre[index] : m_iviewr[index];
         if (trans.get_command() == tlm::TLM_READ_COMMAND) {
-            std::memcpy(data, &m_iviewr[index], len);
+            std::memcpy(data, &reg, len);
         } else if (trans.get_command() == tlm::TLM_WRITE_COMMAND) {
-            const uint32_t previous = m_iviewr[index];
-            std::memcpy(&m_iviewr[index], data, len);
-            m_policy_dirty = true;
-            if (previous != m_iviewr[index]) {
+            const uint32_t previous = reg;
+            std::memcpy(&reg, data, len);
+            if (previous != reg) {
+                m_policy_dirty = true;
+                const uint32_t first = (extended ? ESPI_BASE_INTID : 0) + index * 16;
                 for (uint32_t field = 0; field < 16; ++field) {
-                    refresh_spi_owner(index * 16 + field);
+                    refresh_spi_owner(first + field);
                 }
             }
         } else {
@@ -760,13 +799,32 @@ class gicx00_multiview : public sc_core::sc_module
                 static_cast<uint32_t>((offset - 0x0e00) * 4), 2
             };
         }
-        if (offset >= 0x6000 && offset + len <= 0x7f00 &&
-            (offset % sizeof(uint64_t)) == 0 &&
-            (len % sizeof(uint64_t)) == 0) {
-            return {
-                true, true,
-                static_cast<uint32_t>((offset - 0x6000) / 8), 64
-            };
+        // The two 32-bit halves of an IROUTER have the same owner.
+        if ((offset >= 0x6000 && offset + len <= 0x7f00) ||
+            (offset >= 0x8000 && offset + len <= 0xa000)) {
+            const bool extended = offset >= 0x8000;
+            if (len == 4 || len == 8) {
+                const uint32_t id = extended ? ESPI_BASE_INTID + (offset - 0x8000) / 8 :
+                    (offset - 0x6000) / 8;
+                return {true, true, id, len * 8};
+            }
+        }
+        // Each extended bitmap starts at ESPI 0, architectural INTID 4096.
+        for (uint32_t base : {0x1000u, 0x1200u, 0x1400u, 0x1600u, 0x1800u,
+                              0x1a00u, 0x1c00u, 0x3400u, 0x3b00u}) {
+            if (offset >= base && offset + len <= base + 0x80) {
+                return {true, base == 0x1000 || base >= 0x3400,
+                        ESPI_BASE_INTID + static_cast<uint32_t>((offset - base) * 8), 1};
+            }
+        }
+        if (offset >= 0x2000 && offset + len <= 0x2400) {
+            return {true, true, ESPI_BASE_INTID + static_cast<uint32_t>(offset - 0x2000), 8};
+        }
+        for (uint32_t base : {0x3000u, 0x3600u}) {
+            if (offset >= base && offset + len <= base + 0x100) {
+                return {true, true, ESPI_BASE_INTID +
+                        static_cast<uint32_t>((offset - base) * 4), 2};
+            }
         }
         return {};
     }
@@ -862,6 +920,15 @@ class gicx00_multiview : public sc_core::sc_module
                 success = backend_word(config, delay, debug,
                     dist_base(2) + GICD_IVIEWR_BASE + index * 4,
                     value, tlm::TLM_WRITE_COMMAND);
+        }
+        for (unsigned index = 0; success && index < p_espi_count.get_value() / 16; ++index) {
+            const uint32_t offset = GICD_IVIEWRE_BASE + index * 4;
+            uint32_t value = m_iviewre[index];
+            success = backend_word(config, delay, debug, dist_base(1) + offset,
+                                   value, tlm::TLM_WRITE_COMMAND);
+            if (success && p_backend_view2_dist_base.get_value())
+                success = backend_word(config, delay, debug, dist_base(2) + offset,
+                                       value, tlm::TLM_WRITE_COMMAND);
         }
         for (unsigned int view = 1; success && view <= 2; ++view) {
             uint32_t value = m_ctlr_view[0] & m_ctlr_view[view] & 7u;
@@ -1278,18 +1345,21 @@ class gicx00_multiview : public sc_core::sc_module
         std::array<uint32_t, 2> next {};
         for (unsigned kind = 0; kind < 2; ++kind)
             if (m_ras.level(kind)) next[kind] = m_ras.irq_ids[kind];
+        const auto previous = m_ras_asserted;
+        m_ras_asserted = next;
         auto emit = [this](uint32_t id, bool level) {
             if (id < 32 || id >= 32 + p_spi_count.get_value()) return;
             const uint64_t command = uint64_t(id - 32) | (uint64_t(level) << 32);
-            auto& output = owner_for_intid(id) == 2 && p_backend_view2_dist_base.get_value() ?
-                internal_spi_view2 : internal_spi;
-            if (output.size()) output->write(command);
+            if (p_backend_view2_dist_base.get_value()) {
+                refresh_spi_owner(id);
+            } else if (internal_spi.size()) {
+                internal_spi->write(command);
+            }
         };
-        for (auto id : m_ras_asserted)
+        for (auto id : previous)
             if (id && id != next[0] && id != next[1]) emit(id, false);
         for (auto id : next)
-            if (id && id != m_ras_asserted[0] && id != m_ras_asserted[1]) emit(id, true);
-        m_ras_asserted = next;
+            if (id && id != previous[0] && id != previous[1]) emit(id, true);
         if (ras_fault.size()) ras_fault->write(m_ras.level(0, p_ras_cfg2_diagnostics.get_value()));
         if (ras_error.size()) ras_error->write(m_ras.level(1));
     }
@@ -1826,6 +1896,7 @@ public:
     cci::cci_param<unsigned int> p_view1_redist_first;
     cci::cci_param<unsigned int> p_view2_redist_first;
     cci::cci_param<unsigned int> p_spi_count;
+    cci::cci_param<unsigned int> p_espi_count;
 
     initiator_socket_t backend_socket;
     initiator_socket_t backend_its_socket;
@@ -1864,6 +1935,8 @@ public:
     target_socket_t view0_redist_14;
     target_socket_t view0_redist_15;
     target_socket_t inactive_redists;
+    sc_core::sc_vector<TargetSignalSocket<bool>> spi_in;
+    sc_core::sc_vector<TargetSignalSocket<bool>> espi_in;
     sc_core::sc_vector<TargetSignalSocket<bool>> view1_spi_in;
     sc_core::sc_vector<TargetSignalSocket<bool>> view2_spi_in;
     sc_core::sc_vector<InitiatorSignalSocket<bool>> spi_out;
@@ -1889,6 +1962,7 @@ public:
         , p_view1_redist_first("view1_redist_first", 0)
         , p_view2_redist_first("view2_redist_first", 0)
         , p_spi_count("spi_count", DEFAULT_SPI_COUNT)
+        , p_espi_count("espi_count", 0)
         , backend_socket("backend_socket")
         , backend_its_socket("backend_its_socket")
         , fmu_error_socket("fmu_error_socket")
@@ -1925,6 +1999,8 @@ public:
         , view0_redist_14("view0_redist_14")
         , view0_redist_15("view0_redist_15")
         , inactive_redists("inactive_redists")
+        , spi_in("spi_in", p_spi_count.get_value())
+        , espi_in("espi_in", p_espi_count.get_value())
         , view1_spi_in(
               "view1_spi_in", p_spi_count.get_value(),
               [](const char* n, size_t) {
@@ -1945,6 +2021,10 @@ public:
         if (!p_ras_ram_width.get_value() || p_ras_ram_width.get_value() > 512 ||
             !p_ras_ram_entries.get_value() || p_ras_ram_entries.get_value() > 65536)
             SC_REPORT_FATAL(name, "Invalid GIC logical diagnostic RAM geometry");
+        if (espi_in.size() > 1024 || espi_in.size() % 32)
+            SC_REPORT_FATAL(name, "Invalid extended SPI count");
+        m_physical_levels.resize(spi_in.size() + espi_in.size());
+        m_driven_view.resize(m_physical_levels.size());
         m_injection_levels[0].assign(p_spi_count.get_value(), false);
         m_injection_levels[1].assign(p_spi_count.get_value(), false);
         reset_registers();
@@ -2025,7 +2105,17 @@ public:
             this, &gicx00_multiview::b_transport_inactive_redists);
         inactive_redists.register_transport_dbg(
             this, &gicx00_multiview::transport_dbg_inactive_redists);
+        for (unsigned int i = 0; i < espi_in.size(); ++i) {
+            espi_in[i].register_value_changed_cb([this, i](bool value) {
+                m_physical_levels[spi_in.size() + i] = value;
+                refresh_spi_owner(ESPI_BASE_INTID + i);
+            });
+        }
         for (unsigned int spi = 0; spi < p_spi_count.get_value(); ++spi) {
+            spi_in[spi].register_value_changed_cb([this, spi](bool value) {
+                m_physical_levels[spi] = value;
+                refresh_spi_owner(SPI_BASE_INTID + spi);
+            });
             view1_spi_in[spi].register_value_changed_cb(
                 [this, spi](bool value) {
                     inject_spi(1, SPI_BASE_INTID + spi, value);

@@ -213,6 +213,45 @@ success:
     dsb sy
     mov x20, #8
     bl stage
+    // Route SPI33 and the last ESPI to View1, then hand both high
+    // wires to View2. EPPI63 must remain on the originating CPU.
+    ldr x13, =0x2000f608
+    mov w0, #4
+    str w0, [x13]
+    ldr x14, =0x2000f8fc
+    mov w0, #0x40000000
+    str w0, [x14]
+    mov x0, #7
+    str x0, [x10, #48]
+    dsb sy
+    ldr w0, [x11, #0x204]
+    tbz w0, #1, failed
+    ldr w0, [x11, #0x167c]
+    tbz w0, #31, failed
+    ldr x15, =0x20890208
+    ldr w0, [x15]
+    tbz w0, #31, failed
+    mov w0, #8
+    str w0, [x13]
+    mov w0, #0x80000000
+    str w0, [x14]
+    dsb sy
+    ldr w0, [x11, #0x204]
+    tbnz w0, #1, failed
+    ldr w0, [x11, #0x167c]
+    tbnz w0, #31, failed
+    ldr w0, [x12, #0x204]
+    tbz w0, #1, failed
+    ldr w0, [x12, #0x167c]
+    tbz w0, #31, failed
+    str xzr, [x10, #48]
+    dsb sy
+    ldr w0, [x12, #0x204]
+    tbnz w0, #1, failed
+    ldr w0, [x12, #0x167c]
+    tbnz w0, #31, failed
+    ldr w0, [x15]
+    tbnz w0, #31, failed
     mov x0, #1
     str x0, [x10, #24]
 stop:

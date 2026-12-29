@@ -138,7 +138,10 @@ add_test(NAME apollo-si-gic-ae
         -p test-bench.inst.sync_policy=multithread-freerunning
         -p test-bench.inst.time_sync_strategy=quantum_keeper
         -p test-bench.quantum_ns=10000000
+        -p test-bench.front.espi_count=1024
         -p test-bench.gic.num_spi=960
+        -p test-bench.gic.num_espi=1024
+        -p test-bench.gic.num_eppi=64
         -p test-bench.gic.redist_region=[1]
         -p test-bench.gic.has_security_extensions=true
         -p test-bench.gic.has_multi_view=true
@@ -155,6 +158,8 @@ add_test(NAME apollo-si-gic-ae
         -p test-bench.inst1.sync_policy=multithread-freerunning
         -p test-bench.inst1.time_sync_strategy=quantum_keeper
         -p test-bench.gic1.num_spi=960
+        -p test-bench.gic1.num_espi=1024
+        -p test-bench.gic1.num_eppi=64
         -p test-bench.gic1.redist_region=[1,1,1,1]
         -p test-bench.gic1.has_security_extensions=true
         -p test-bench.gic1.has_multi_view=true
