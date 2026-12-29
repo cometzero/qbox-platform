@@ -5,11 +5,9 @@
 #pragma once
 
 #include <array>
-#include <atomic>
 #include <cstdint>
 #include <cstring>
 
-#include <async_event.h>
 #include <module_factory_registery.h>
 #include <ports/initiator-signal-socket.h>
 #include <ports/target-signal-socket.h>
@@ -32,8 +30,6 @@ class apollo_cpu_ras : public sc_core::sc_module
         sc_core::SC_ZERO_OR_MORE_BOUND>;
 
     std::array<std::array<uint64_t, REGISTER_COUNT>, CORE_COUNT> m_records {};
-    std::atomic<uint32_t> m_pending_faults {0};
-    gs::async_event m_fault_event;
 
     void update_cluster_irq()
     {
@@ -46,28 +42,12 @@ class apollo_cpu_ras : public sc_core::sc_module
         }
     }
 
-    void inject_fault(unsigned int core)
+    void fault_changed(unsigned int core, uint32_t status)
     {
-        m_records[core][STATUS_INDEX] = STATUS_V | STATUS_UE;
-        update_cluster_irq();
-    }
-
-    void fault_changed(unsigned int core, bool value)
-    {
-        if (value) {
-            m_pending_faults.fetch_or(1u << core, std::memory_order_relaxed);
-            m_fault_event.notify(sc_core::SC_ZERO_TIME);
-        }
-    }
-
-    void inject_pending_faults()
-    {
-        const uint32_t pending =
-            m_pending_faults.exchange(0, std::memory_order_relaxed);
-        for (unsigned int core = 0; core < CORE_COUNT; ++core) {
-            if ((pending & (1u << core)) != 0) {
-                inject_fault(core);
-            }
+        // AP deassertion leaves the independent SI record pending until SCP W1C.
+        if ((status & (STATUS_V | STATUS_UE)) == (STATUS_V | STATUS_UE)) {
+            m_records[core][STATUS_INDEX] = status;
+            update_cluster_irq();
         }
     }
 
@@ -127,21 +107,18 @@ class apollo_cpu_ras : public sc_core::sc_module
     }
 
 public:
-    SC_HAS_PROCESS(apollo_cpu_ras);
-
     target_socket_t record_0;
     target_socket_t record_1;
     target_socket_t record_2;
     target_socket_t record_3;
-    TargetSignalSocket<bool> cpu_fault_0;
-    TargetSignalSocket<bool> cpu_fault_1;
-    TargetSignalSocket<bool> cpu_fault_2;
-    TargetSignalSocket<bool> cpu_fault_3;
+    TargetSignalSocket<uint32_t> cpu_fault_0;
+    TargetSignalSocket<uint32_t> cpu_fault_1;
+    TargetSignalSocket<uint32_t> cpu_fault_2;
+    TargetSignalSocket<uint32_t> cpu_fault_3;
     InitiatorSignalSocket<bool> cluster_irq;
 
     explicit apollo_cpu_ras(sc_core::sc_module_name name)
         : sc_core::sc_module(name)
-        , m_fault_event(false)
         , record_0("record_0")
         , record_1("record_1")
         , record_2("record_2")
@@ -161,18 +138,13 @@ public:
                 this, &apollo_cpu_ras::transport_dbg, core);
         }
         cpu_fault_0.register_value_changed_cb(
-            [this](bool value) { fault_changed(0, value); });
+            [this](uint32_t value) { fault_changed(0, value); });
         cpu_fault_1.register_value_changed_cb(
-            [this](bool value) { fault_changed(1, value); });
+            [this](uint32_t value) { fault_changed(1, value); });
         cpu_fault_2.register_value_changed_cb(
-            [this](bool value) { fault_changed(2, value); });
+            [this](uint32_t value) { fault_changed(2, value); });
         cpu_fault_3.register_value_changed_cb(
-            [this](bool value) { fault_changed(3, value); });
-
-        SC_METHOD(inject_pending_faults);
-        sensitive << m_fault_event;
-        dont_initialize();
-
+            [this](uint32_t value) { fault_changed(3, value); });
     }
 };
 

@@ -36,7 +36,7 @@ public:
 class FaultSource : public sc_core::sc_module
 {
 public:
-    InitiatorSignalSocket<bool> signal;
+    InitiatorSignalSocket<uint32_t> signal;
 
     explicit FaultSource(sc_core::sc_module_name name)
         : sc_core::sc_module(name)
@@ -90,7 +90,7 @@ TEST(ApolloCpuRasTest, UncontainableFaultPublishesRecordAndClusterIrq)
     fault.signal.bind(dut.cpu_fault_2);
     dut.cluster_irq.bind(irq.signal);
     sc_core::sc_start(sc_core::SC_ZERO_TIME);
-    fault.signal->write(true);
+    fault.signal->write(STATUS_V | STATUS_UE);
     sc_core::sc_start(sc_core::sc_time(2, sc_core::SC_PS));
 
     EXPECT_EQ(
@@ -113,6 +113,22 @@ TEST(ApolloCpuRasTest, UncontainableFaultPublishesRecordAndClusterIrq)
         STATUS_V | STATUS_UE);
     EXPECT_EQ(access_record(initiator, ERR_STATUS, tlm::TLM_READ_COMMAND), 0u);
     EXPECT_FALSE(irq.observed.back());
+
+    fault.signal->write(0);
+    fault.signal->write(0x101a); // no valid, uncorrected record
+    EXPECT_FALSE(irq.observed.back());
+    for (uint32_t ierr : {0u, 4u, 12u, 16u, 17u, 31u}) {
+        const uint32_t status = STATUS_V | STATUS_UE | (ierr << 8) | 0x1a;
+        fault.signal->write(status);
+        fault.signal->write(0);
+        sc_core::sc_start(sc_core::sc_time(2, sc_core::SC_PS));
+        EXPECT_TRUE(irq.observed.back());
+        EXPECT_EQ(access_record(initiator, ERR_STATUS, tlm::TLM_READ_COMMAND), status);
+        EXPECT_EQ(access_record(initiator, ERR_STATUS + 1, tlm::TLM_READ_COMMAND, 0, 1), ierr);
+        access_record(initiator, ERR_STATUS, tlm::TLM_WRITE_COMMAND, status);
+        EXPECT_FALSE(irq.observed.back());
+        EXPECT_EQ(access_record(initiator, ERR_STATUS, tlm::TLM_READ_COMMAND), 0u);
+    }
 }
 
 int sc_main(int argc, char* argv[])

@@ -21,9 +21,13 @@
 #include <ports/qemu-initiator-signal-socket.h>
 #include <ports/qemu-target-signal-socket.h>
 #include <qemu-instance.h>
+#include <runonsysc.h>
 
 class cpu_arm_cortexA720AE : public QemuCpuArm
 {
+    qemu::Gpio m_ras_proxy;
+    gs::runonsysc m_ras_dispatch{"ras_dispatch"};
+
 protected:
     int get_psci_conduit_val() const
     {
@@ -88,7 +92,8 @@ public:
     QemuInitiatorSignalSocket irq_spe_out;
     QemuInitiatorSignalSocket irq_dsu_out;
     QemuInitiatorSignalSocket ras_fault_interrupt;
-    QemuInitiatorSignalSocket ras_uncontainable_interrupt;
+    cci::cci_param<int> p_tfp_ierr{"tfp_ierr", -1};
+    InitiatorSignalSocket<uint32_t> ras_uncontainable_interrupt;
     cpu_arm_cortexA720AE(const sc_core::sc_module_name& name, sc_core::sc_object* o)
         : cpu_arm_cortexA720AE(name, *(dynamic_cast<QemuInstance*>(o)))
     {
@@ -136,12 +141,20 @@ public:
         m_external_ev |= vfiq_in->default_event();
     }
 
+    ~cpu_arm_cortexA720AE() override
+    {
+        m_ras_proxy.set_level_event_callback(nullptr);
+    }
+
     void before_end_of_elaboration() override
     {
         QemuCpuArm::before_end_of_elaboration();
 
         qemu::CpuAarch64 cpu(m_cpu);
         cpu.set_aarch64_mode(true);
+        if (!p_tfp_ierr.is_default_value()) {
+            cpu.set_prop_int("x-ras-uc-tfp-ierr", p_tfp_ierr.get_value());
+        }
 
         if (!p_mp_affinity.is_default_value()) {
             cpu.set_prop_int("mp-affinity", p_mp_affinity);
@@ -185,8 +198,16 @@ public:
         irq_spe_out.init_named(m_dev, "spe-interrupt", 0);
         irq_dsu_out.init_named(m_dev, "dsu-interrupt", 0);
         ras_fault_interrupt.init_named(m_dev, "ras-fault-interrupt", 0);
-        ras_uncontainable_interrupt.init_named(
-            m_dev, "ras-uncontainable-interrupt", 0);
+        if (ras_uncontainable_interrupt.get_interface()) {
+            // Snapshot the syndrome before EL3 can acknowledge the CPU record.
+            m_ras_proxy = m_dev.get_inst().gpio_new();
+            m_ras_proxy.set_level_event_callback([this](int status) {
+                m_ras_dispatch.run_on_sysc([this, status] {
+                    ras_uncontainable_interrupt->write(static_cast<uint32_t>(status));
+                }, false, true);
+            });
+            m_dev.connect_gpio_out_named("ras-uncontainable-interrupt", 0, m_ras_proxy);
+        }
     }
 
     void initiator_customize_tlm_payload(TlmPayload& payload) override
