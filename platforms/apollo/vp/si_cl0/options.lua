@@ -23,6 +23,7 @@ function options.resolve(ctx)
         si_cl0_uart_poll_read = si_cl0_uart_poll_read;
         si_gic_trace = si_gic_trace;
         si_gic_trace_limit = si_gic_trace_limit;
+        si_ni_trace = ctx.getenv_bool_or("QBOX_APOLLO_FULL_SI_NI_TRACE", false);
         si_cmn_trace = si_cmn_trace;
         si_cmn_trace_limit = si_cmn_trace_limit;
     }

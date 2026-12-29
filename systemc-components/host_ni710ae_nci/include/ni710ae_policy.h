@@ -29,8 +29,8 @@ class ni710ae_policy
 public:
     virtual ~ni710ae_policy() = default;
     virtual bool has_cfg2_apu(uint32_t base) const = 0;
-    virtual bool grant_dmi(uint32_t base, int requester, bool secure_only, const tlm::tlm_dmi& dmi,
-                           tlm::tlm_bw_direct_mem_if& client) = 0;
+    virtual bool grant_dmi(uint32_t base, int requester, int alt_requester, bool secure_only,
+                           const tlm::tlm_dmi& dmi, tlm::tlm_bw_direct_mem_if& client) = 0;
     virtual bool permits(uint32_t base, int apuid, int secure, tlm::tlm_generic_payload& trans,
                  bool* dmi_candidate) = 0;
 };

@@ -15,6 +15,7 @@ using pas = gs::QemuSecuritySpace;
 using command = tlm::tlm_command;
 constexpr auto rd = tlm::TLM_READ_COMMAND;
 constexpr auto wr = tlm::TLM_WRITE_COMMAND;
+constexpr uint32_t cl0 = 4, cl1 = 5;
 
 struct bench : sc_core::sc_module
 {
@@ -59,10 +60,13 @@ struct bench : sc_core::sc_module
         si.p_nci = "nci_3";
         si.p_apu_offset = 0x1d000u;
         si.p_apuid = 32;
+        si.p_alt_domain = cl1;
+        si.p_alt_apuid = 34;
         si.p_secure_atu_dmi = true;
         si_cpu.bind(si.target_socket);
         si.initiator_socket.bind(si_ram);
         si_ram.register_b_transport(this, &bench::receive);
+        si_ram.register_transport_dbg(this, &bench::debug);
         si_ram.register_get_direct_mem_ptr(this, &bench::get_dmi);
         si_cpu.register_invalidate_direct_mem_ptr(this, &bench::invalidate_si);
         nci[3].fmu_error_socket.bind(fmu.error_socket);
@@ -100,12 +104,15 @@ struct bench : sc_core::sc_module
 
     uint32_t access(port& bus, command op, uint64_t addr, uint32_t val = 0,
                     tlm::tlm_response_status expected = tlm::TLM_OK_RESPONSE,
-                    pas space = pas::Secure, int apuid = 62, bool dbg = false)
+                    pas space = pas::Secure, int apuid = 62, bool dbg = false,
+                    uint32_t request_domain = UINT32_MAX, bool expect_dmi_hint = false)
     {
         tlm::tlm_generic_payload tx;
         gs::QemuMemTxSpaceTlmExtension domain;
         domain.value = space;
         RequestContext context;
+        context.domain_valid = request_domain != UINT32_MAX;
+        context.domain_id = request_domain;
         context.requester_valid = apuid >= 0;
         context.requester_id = apuid;
         // In particular, Root/Realm cannot fall back to this binary attribute.
@@ -127,7 +134,7 @@ struct bench : sc_core::sc_module
             bus->b_transport(tx, delay);
         }
         EXPECT_EQ(tx.get_response_status(), expected) << "addr 0x" << std::hex << addr;
-        EXPECT_FALSE(tx.is_dmi_allowed());
+        EXPECT_EQ(tx.is_dmi_allowed(), expect_dmi_hint);
         tx.clear_extension<gs::QemuMemTxSpaceTlmExtension>();
         tx.clear_extension<RequestContextTlmExtension>();
         return val;
@@ -279,16 +286,91 @@ struct bench : sc_core::sc_module
         EXPECT_FALSE(grant(pas::Secure));
         // Before APU enablement, access() also verifies the DMI hint is clear.
         EXPECT_EQ(access(si_cpu, rd, address), 0xa5a5a5a5u);
-        region(0, 0, 2, true, 1, 0x0a20); // Secure RW, requester 32
+        region(0, 0, 2, true, 3, 0x0a220a20); // Secure RW for both SI requesters.
         access(cfg, wr, a + 0xff8, 5);
         space.value = pas::NonSecure;
         EXPECT_FALSE(si_cpu->get_direct_mem_ptr(probe, dmi));
         space.value = pas::Secure;
         EXPECT_TRUE(si_cpu->get_direct_mem_ptr(probe, dmi));
-        region(1, 1, 1, false, 1, 0x0220); // Second page loses write permission.
+        region(1, 1, 1, false, 3, 0x08220a20); // Only MID loses write on page two.
         sc_core::sc_start(1, sc_core::SC_NS);
         EXPECT_EQ(si_invalidations, 1u);
         EXPECT_FALSE(si_cpu->get_direct_mem_ptr(probe, dmi));
+
+        // RSE smd_sram uses PRID2 for SI_MIN and PRID3 for SMB_EXP. With
+        // ID0 invalid its Secure RW default also admits SI_MID.
+        nci[3].reset_model();
+        sc_core::sc_start(1, sc_core::SC_NS);
+        region(0, 0, 256, true, 0xe, 0x0a3e0a00);
+        access(cfg, wr, a + 20, 0x0a100a20);
+        access(cfg, wr, a + 0xff8, 7);
+        for (int id : {0, 16, 32, 34, 62}) {
+            SCOPED_TRACE(id);
+            EXPECT_EQ(access(master, rd, address, 0, tlm::TLM_OK_RESPONSE, pas::Secure, id), 0xa5a5a5a5u);
+        }
+        RequestContextTlmExtension source;
+        source.get_context().domain_valid = true;
+        probe.set_extension(&source);
+        auto check_shared_dmi = [&](bool expected) {
+            for (auto id : {cl0, cl1}) {
+                SCOPED_TRACE(id);
+                source.get_context().domain_id = id;
+                dmi.init();
+                EXPECT_EQ(si_cpu->get_direct_mem_ptr(probe, dmi), expected);
+            }
+        };
+        check_shared_dmi(true);
+
+        // Require explicit membership. Losing MID revokes the shared mapping
+        // even though MIN transfers still work on the same physical socket.
+        access(cfg, wr, a + 8, uint32_t(address) + 0xff000 + 0xf);
+        check_shared_dmi(false);
+        sc_core::sc_start(1, sc_core::SC_NS);
+        EXPECT_EQ(si_invalidations, 2u);
+        check_shared_dmi(false);
+        constexpr uint64_t limit = address + 0x100000;
+        access(si_cpu, wr, limit - 4, 0, tlm::TLM_OK_RESPONSE, pas::Secure, 62, false, cl0, true);
+        auto clear_fmu = [&] {
+            const auto status = access(ras, rd, 0x50);
+            access(ras, wr, 0xe200, 0xbe);
+            access(ras, wr, 0x50, status);
+            EXPECT_EQ(access(ras, rd, 0x50) & 0x40000000u, 0u);
+        };
+        clear_fmu();
+        const auto accepted = forwarded;
+        // The SI domain wins over the payload's RSE requester.
+        EXPECT_EQ(access(si_cpu, rd, address, 0xffffffff, deny, pas::Secure, 62, false, cl1), 0u);
+        EXPECT_EQ(nci[3].last_denied_domain(), cl1);
+        EXPECT_EQ(nci[3].last_denied_requester(), 34u);
+        EXPECT_EQ(nci[3].last_denied_address(), address);
+        EXPECT_EQ(access(ras, rd, 0x50) & 0x4000ff00u, 0x40000a00u);
+        access(si_cpu, wr, address - 1, 0, deny, pas::Secure, 62, false, cl0);
+        access(si_cpu, wr, limit - 3, 0, deny, pas::Secure, 62, false, cl0);
+        access(si_cpu, rd, limit, 0, deny, pas::Secure, 62, true, cl0);
+        access(si_cpu, rd, address, 0, deny, pas::NonSecure, 62, false, cl0);
+        EXPECT_EQ(nci[3].denied_count(), 5u);
+        EXPECT_EQ(forwarded, accepted);
+
+        // Exchange the PRID2 member without changing the region limits.
+        access(cfg, wr, a + 20, 0x0a100a22);
+        sc_core::sc_start(1, sc_core::SC_NS);
+        check_shared_dmi(false);
+        clear_fmu();
+        access(si_cpu, wr, address, 0, deny, pas::Secure, 62, true, cl0);
+        EXPECT_EQ(nci[3].last_denied_domain(), cl0);
+        EXPECT_EQ(nci[3].last_denied_requester(), 32u);
+        EXPECT_EQ(access(ras, rd, 0x50) & 0x4000ff00u, 0x40000a00u);
+        access(si_cpu, wr, address, 0, deny); // Missing domain defaults to MIN.
+        EXPECT_EQ(nci[3].last_denied_requester(), 32u);
+        access(si_cpu, wr, address, 0, tlm::TLM_OK_RESPONSE, pas::Secure, 62, true, cl1);
+        EXPECT_EQ(forwarded, accepted + 1);
+        access(cfg, wr, a + 20, 0x0a220a20); // Restore both IDs.
+        check_shared_dmi(true);
+        nci[3].reset_model();
+        sc_core::sc_start(1, sc_core::SC_NS);
+        EXPECT_EQ(si_invalidations, 3u);
+        check_shared_dmi(false);
+        probe.clear_extension<RequestContextTlmExtension>();
         probe.clear_extension<gs::QemuMemTxSpaceTlmExtension>();
     }
 };

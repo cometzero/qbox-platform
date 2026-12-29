@@ -51,7 +51,7 @@ local smd = {
      address = 0x2000060000000, size = 0x100000};
 }
 
-local function gated_view(platform, name, apuid, windows, destination)
+local function gated_view(platform, name, port, windows, destination)
     platform[name] = {moduletype = "router"; log_level = 0}
     -- The system physical address space is 52 bits. Regions outside these
     -- interfaces continue to downstream decode. Router priority also clips DMI.
@@ -59,7 +59,8 @@ local function gated_view(platform, name, apuid, windows, destination)
     for _, w in ipairs(windows) do
         platform[name .. "_" .. w.name] = {
             moduletype = "host_ni710ae_apu_gate";
-            nci = "host_ni710ae_" .. w.nci; apu_offset = w.offset; apuid = apuid;
+            nci = "host_ni710ae_" .. w.nci; apu_offset = w.offset; apuid = port.id;
+            alt_domain = port.alt_domain; alt_apuid = port.alt_apuid;
             target_socket = {
                 address = w.address; size = w.size; aliases = w.aliases;
                 priority = 0; relative_addresses = false;
@@ -87,6 +88,12 @@ function ni.connect(ctx, platform)
         bank(platform, "dsu" .. cluster, 7, 0x140e20000 + cluster * 0x4000000, "system_router")
     end
     bank(platform, "smd", 8, 0x20000d3020000, "smd_router")
+    if ctx.config.si_cl0.si_ni_trace then
+        for _, nci in ipairs({platform.host_ni710ae_smd, platform.host_ni710ae_peripheral}) do
+            nci.trace = true
+            nci.trace_limit = 4096
+        end
+    end
     platform.host_ni710ae_sysctrl.fmu_error_socket = {bind = "&si_cl0_ni710ae_sys_ctrl.error_socket"}
     platform.host_ni710ae_smd.fmu_error_socket = {bind = "&si_cl0_ni710ae_smd.error_socket"}
 
@@ -94,21 +101,23 @@ function ni.connect(ctx, platform)
     -- of the originating CPU index. The ATU supplies the translated PAS.
     local ports = {
         {name = "rse", atu = "rse_atu_regs", id = 62};
-        {name = "si", atu = "host_si_atu", id = 32};
+        -- CL0_MM and CL1_MM share the SI ATU but enter the SI NI at ASNI 0 and 2.
+        {name = "si", atu = "host_si_atu", id = 32,
+         alt_domain = ctx.request_context.domain.si_cl1, alt_apuid = 34};
         {name = "ap", atu = "host_ap_atu", id = 0};
         {name = "smb", atu = "host_smdexp2smd_atu", id = 16};
     }
     for _, port in ipairs(ports) do
         local p = "ni_" .. port.name .. "_peripheral"
-        gated_view(platform, p, port.id, peripheral, "system_router")
-        local upstream = gated_view(platform, "ni_" .. port.name .. "_smd", port.id, smd, p)
+        gated_view(platform, p, port, peripheral, "system_router")
+        local upstream = gated_view(platform, "ni_" .. port.name .. "_smd", port, smd, p)
         if platform[port.atu].initiator_socket then
             platform[port.atu].initiator_socket.bind = upstream
         end
     end
 
     -- SI can cache only the HIPC backing store, and only with a forced
-    -- Secure ATU output and read/write permission at both NI endpoints.
+    -- Secure ATU output and RW permission for both masters at both endpoints.
     local hipc = platform.host_ap_bl2_header_sram
     if hipc and platform.host_si_atu.translation_socket and ctx.options.atu_dmi and ctx.options.host_memory_dmi then
         local ram = hipc.target_socket
@@ -125,7 +134,7 @@ function ni.connect(ctx, platform)
 
     -- Direct AP accesses reach the peripheral NI first. Traffic targeting
     -- an AP ATU window subsequently enters the SMD fabric at the AP port.
-    local ap = gated_view(platform, "ni_ap_direct", 0, peripheral, "ap_router")
+    local ap = gated_view(platform, "ni_ap_direct", {id = 0}, peripheral, "ap_router")
     -- The direct Cortex-A720AE port has a fixed APUID and only Secure/Non-secure PAS.
     platform.ni_ap_direct_peripherals.dual_pas_dmi = ctx.options.host_memory_dmi
     local cmn = platform.si_cl0_cmn_cyprus

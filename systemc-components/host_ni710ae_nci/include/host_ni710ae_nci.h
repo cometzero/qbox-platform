@@ -93,6 +93,7 @@ class host_ni710ae_nci : public sc_core::sc_module, public ni710ae_policy
     ni710ae_cfg2 m_cfg2;
     mutable std::mutex m_cfg2_mutex;
     std::set<tlm::tlm_bw_direct_mem_if*> m_cfg2_dmi_clients;
+    std::set<std::pair<uint32_t, int>> m_traced_grants;
     bool m_dmi_invalidation_pending = false;
     sc_core::sc_event m_dmi_invalidation_event;
     gs::runonsysc m_fault_run_on_sysc;
@@ -453,22 +454,21 @@ class host_ni710ae_nci : public sc_core::sc_module, public ni710ae_policy
         return false;
     }
 
-    void record_denied(tlm::tlm_generic_payload& trans)
+    void record_denied(tlm::tlm_generic_payload& trans, int apuid = -1)
     {
         ++m_denied_count;
         m_last_denied_address = trans.get_address();
 
-        RequestContextTlmExtension* extension = nullptr;
-        trans.get_extension(extension);
-        if (extension == nullptr)
-            return;
-        const RequestContext& context = extension->get_context();
-        m_last_denied_origin = context.origin_id;
-        m_last_denied_domain = context.domain_id;
-        m_last_denied_requester = context.requester_id;
+        const auto* extension = trans.get_extension<RequestContextTlmExtension>();
+        const auto* context = extension ? &extension->get_context() : nullptr;
+        m_last_denied_origin = context ? context->origin_id : 0;
+        m_last_denied_domain = context ? context->domain_id : 0;
+        // Fixed Cfg2 ingress IDs take precedence over the upstream CPU ID.
+        m_last_denied_requester = apuid >= 0 ? uint32_t(apuid) :
+            (context && context->requester_valid ? context->requester_id : 0);
     }
 
-    void trace_denied(tlm::tlm_generic_payload& trans)
+    void trace_denied(tlm::tlm_generic_payload& trans, int apuid = -1)
     {
         if (!p_trace.get_value() || m_trace_count >= p_trace_limit.get_value())
             return;
@@ -479,6 +479,8 @@ class host_ni710ae_nci : public sc_core::sc_module, public ni710ae_policy
                                                                       "write")
                   << " address=0x" << std::hex << trans.get_address()
                   << " len=0x" << trans.get_data_length();
+        if (apuid >= 0)
+            std::cerr << " apuid=0x" << apuid;
 
         RequestContextTlmExtension* extension = nullptr;
         trans.get_extension(extension);
@@ -627,8 +629,8 @@ public:
         return m_cfg2.has_apu(base);
     }
 
-    bool grant_dmi(uint32_t base, int requester, bool secure_only, const tlm::tlm_dmi& dmi,
-                   tlm::tlm_bw_direct_mem_if& client) override
+    bool grant_dmi(uint32_t base, int requester, int alt_requester, bool secure_only,
+                   const tlm::tlm_dmi& dmi, tlm::tlm_bw_direct_mem_if& client) override
     {
         std::lock_guard<std::mutex> lock(m_cfg2_mutex);
         if (!(m_cfg2.control(base) & APU_CTLR_ENABLE) || m_dmi_invalidation_pending)
@@ -636,13 +638,19 @@ public:
 
         const unsigned required = APU_S_READ | APU_S_WRITE |
             (secure_only ? 0 : APU_NS_READ | APU_NS_WRITE);
+        // The shared ATU caches one mapping across domains. Both ingress IDs
+        // must have the required access on every page of the same grant.
         for (auto page = dmi.get_start_address() >> 12; page <= (dmi.get_end_address() >> 12); ++page) {
-            if ((m_cfg2.permissions(base, page << 12, requester) & required) != required)
+            auto permissions = m_cfg2.permissions(base, page << 12, requester);
+            if (alt_requester >= 0)
+                permissions &= m_cfg2.permissions(base, page << 12, alt_requester);
+            if ((permissions & required) != required)
                 return false;
         }
         if (p_trace && m_trace_count < p_trace_limit) {
             ++m_trace_count;
-            std::cerr << name() << " DMI requester=" << requester << " range=0x" << std::hex
+            std::cerr << name() << " DMI requester=" << requester << " alt=" << alt_requester
+                      << " range=0x" << std::hex
                       << dmi.get_start_address() << "-0x" << dmi.get_end_address() << std::dec << std::endl;
         }
         m_cfg2_dmi_clients.insert(&client);
@@ -670,12 +678,20 @@ public:
                     if (!(m_cfg2.permissions(base, page << 12, requester) & required))
                         break;
                 }
-                if (page > last_page)
+                if (page > last_page) {
+                    // Repeated AP DMI probes can exhaust the MMIO budget before CL1 attaches.
+                    if (p_trace && m_traced_grants.size() < p_trace_limit.get_value() &&
+                        m_traced_grants.emplace(base, requester).second) {
+                        std::cerr << name() << " APU grant requester=" << std::dec << requester
+                                  << " base=0x" << std::hex << base << " addr=0x" << addr
+                                  << std::dec << std::endl;
+                    }
                     return true;
+                }
             }
             node = m_cfg2.node_id(base);
-            record_denied(trans);
-            trace_denied(trans);
+            record_denied(trans, requester);
+            trace_denied(trans, requester);
         }
         if (control & 2)
             m_fault_run_on_sysc.run_on_sysc([this, node] {
