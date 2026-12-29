@@ -1459,7 +1459,8 @@ class gicx00_multiview : public sc_core::sc_module
         }
 
         if (p_backend_view2_dist_base.get_value() &&
-            classify_dist_fields(offset, trans.get_data_length()).recognized)
+            (classify_dist_fields(offset, trans.get_data_length()).recognized ||
+             (trans.is_write() && offset >= 0x40 && offset <= 0x58 && !(offset & 7))))
             return access_split_dist(trans, delay, debug);
 
         if (backend_socket.size() == 0) {
@@ -1492,11 +1493,24 @@ class gicx00_multiview : public sc_core::sc_module
             return false;
         }
 
+        if (is_iviewr_window(offset)) {
+            return access_reserved("iviewr-view0-only", UINT32_MAX, DIST_BYTES, trans, debug);
+        }
         if (is_dist_safety(offset)) return access_dist_safety(view, trans, delay, debug);
         if (offset == GICD_CTLR) {
             return access_ctlr(view, trans, delay, debug);
         }
 
+        // MBI encodes the target INTID in the payload, not the offset.
+        if (trans.is_write() && offset >= 0x40 && offset <= 0x58 &&
+            !(offset & 7) && (len == 2 || len == 4)) {
+            uint16_t intid;
+            std::memcpy(&intid, data, sizeof(intid));
+            if (owner_for_intid(intid) != view) {
+                trans.set_response_status(tlm::TLM_OK_RESPONSE);
+                return true;
+            }
+        }
         std::array<uint8_t, sizeof(uint64_t)> original {};
         std::array<uint8_t, sizeof(uint64_t)> filtered {};
         const DistFieldPolicy policy = classify_dist_fields(offset, len);

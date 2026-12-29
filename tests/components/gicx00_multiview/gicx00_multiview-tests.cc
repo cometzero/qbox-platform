@@ -542,6 +542,23 @@ TEST(Gicx00MultiviewTest,
     EXPECT_EQ(backend.accesses, standard_accesses);
 }
 
+TEST(Gicx00MultiviewTest, MessageSpiChecksPayloadOwner)
+{
+    FunctionalGicBackend backend("mbi_backend");
+    gicx00_multiview dut("mbi_view");
+    dut.backend_socket.bind(backend.target_socket);
+    write_spi_view(dut, 105, 1);
+    const auto count = backend.accesses;
+    for (auto offset : {0x40, 0x48, 0x50, 0x58}) {
+        access_dist_view32(dut, 2, offset, tlm::TLM_WRITE_COMMAND, 105);
+        access_dist_view32(dut, 1, offset, tlm::TLM_WRITE_COMMAND, 106);
+    }
+    EXPECT_EQ(backend.accesses, count);
+    access_dist_view32(dut, 1, 0x40, tlm::TLM_WRITE_COMMAND, 105);
+    EXPECT_EQ(backend.accesses, count + 1);
+    EXPECT_EQ(backend.last_address, AP_GIC_DIST_BASE + 0x40);
+}
+
 TEST(Gicx00MultiviewTest, NonSecureCtlrPreservesSecureGroups)
 {
     StatefulCanonicalGicBackend backend("ctlr_secure_backend");
