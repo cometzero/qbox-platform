@@ -1124,10 +1124,26 @@ View0 (`0x20000000`) and execution View1 (`0x20800000`) both pass through
 and IRQ numbering remain unchanged. The wrapper suppresses QEMU MemoryRegion
 hints and DMI so later accesses cannot bypass error state or view ownership.
 Clearing an error leaves its interrupt disabled; software must restore its
-configuration and explicitly enable it. The active QVP SCP assigns AP SPIs
-32 through 991 to View1 without changing security groups or the SI view map.
-AP power reset preserves this SCP-owned view map; full system reset clears it.
-The Linux direct-boot payload configures View1 without SCP, after elaboration.
+configuration and explicitly enable it. The QVP SCP assigns 87 AP INTIDs to
+View1 out of 960 available SPIs. These include the 23 Cfg2 lines, PCIe INTx
+332–335, board peripherals and the optional GPU. Unallocated SPIs stay in
+View0. The Linux direct-boot payload configures View1 independently of SCP.
+
+The opt-in TCG `gic720ae` profile uses the Cfg2 IIDR `0x0702143b`.
+Non-secure distributor access with DS clear sees only the Group 1NS enable.
+The wrapper checks the target INTID on MBI writes. For 1-of-N routing the
+backend selects the first awake PE permitted by ownership and DPG bits.
+Physical LPI invalidation rescans pending priorities on INVLPIR or INVALLR.
+SETLPIR and CLRLPIR are disabled. The ITS accepts 20-bit DeviceIDs and
+8-bit CollectionIDs. Its 4-byte ITT and 8-byte vPE entries use model-private
+encodings. It accepts 36-bit table addresses for vPE configuration and
+pending tables and uses default doorbells. VSGI and MPAM remain disabled.
+
+SCP powers each redistributor via View0 before releasing the AP. AP-only
+reset retains this power setting and view ownership. ProcessorSleep gates
+delivery and the wake output remains available for pending fixed targets.
+WAKER and FLUSHR status changes complete after one virtual clock tick.
+This models polling and completion without GCI electrical or protocol timing.
 
 The four Cfg2 CMU1/2 pairs use 32 doorbells, one polled 32-bit fast channel
 and a four-byte FIFO. The PBX and MBX report FEAT_SPT0 0x1111 and 0x101
@@ -1197,6 +1213,24 @@ at 0x60000000/0x61000000; public addresses are unchanged and ITS accesses pass
 through the wrapper. SI CL0/CL1 retain their two independent GIC backends,
 now connected through the shared wrapper. Functional GIC RAM ERRINS/GICT
 records and ERRIRQCR-routed IRQs are separate from actual corruption inputs.
+In the integrated Cfg2 profile each SI backend implements 960 SPIs,
+1024 ESPIs and 64 EPPIs per PE. The SI distributor receives physical
+`spi_in_N` and `espi_in_N` levels before the split. View0 assigns ownership
+through `GICD_IVIEWRn` and `GICD_IVIEWRnE`. When an asserted line moves between
+View1 and View2, the wrapper lowers the previous backend input before raising
+the new input. Software must quiesce an interrupt before moving it. Active,
+pending and configuration state remain local to each backend. The standalone
+Zephyr profile uses a single GIC and direct peripheral bindings.
+
+The Cfg2 CL1 timer at `0x2a7a0000` drives INTID 33. Its watchdog control
+and refresh frames at `0x2a780000` and `0x2a790000` share the SI peripheral
+bus with CL0. WS0 drives INTID 36. The reset controller combines both SI
+watchdogs' WS1 levels. CNTTIDR at `0x2a6f0008` reports two physical timers.
+The CPU architectural timer PPIs retain their independent bindings.
+The `apollo-si-gic-ae` fixture drives SPI 33, ESPI 5119 and EPPI 1119
+through the QBox GPIOs. It checks pending bits before and after a view
+handoff and signal release. The fixture does not run timer or watchdog ISRs.
+
 The ITS reserved page at relative 0x30000 is RAZ/WI, including the firmware
 ATU boundary probe; the vSGI page at relative 0x20000 remains unsupported.
 SGI RAM DED reports GICD protection ID 50 to the SI GIC leaf FMU.
@@ -1255,12 +1289,11 @@ configured initial level. Output pins support side-effect-free observation
 and PL061 data-register writes. Output forcing is not exported because the
 current Apollo graph has no verified one-to-one downstream fault proxy.
 
-Apollo's multiview extension windows own the IVIEWR state, but its `spi_out`
-signals are not interposed on the two existing QEMU GIC graphs. Runtime SPI
-actions therefore validate the requested owner against `gicx00_multiview` and
-drive the selected `arm_gicv3` input through its typed runtime helper. The
-qualified P0 scenario uses View1 architectural INTID 105; a raw INTID 128 FMU
-interrupt is not safe because it has no corresponding error record.
+Monitor SPI actions check the requested owner against `gicx00_multiview`
+and pulse the selected `arm_gicv3` backend through its runtime helper.
+Use an idle input and keep ownership stable for the duration of the pulse.
+The qualified P0 scenario uses View1 INTID 105. A raw INTID 128 FMU
+interrupt has no corresponding error record and is unsafe to inject.
 
 All mutations run in the SystemC context selected by the Monitor. Delayed
 requests and pulse widths use simulation time. Reset cancels scheduled and
