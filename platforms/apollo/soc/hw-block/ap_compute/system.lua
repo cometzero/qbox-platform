@@ -72,7 +72,7 @@ function system.define_reset(ctx, platform)
             moduletype = "signal_fanout";
             signal_out = {
                 bind = "&ap_gic.spi_in_" .. AP_NS_WDOG_WS1_SPI ..
-                    ";" .. "&si_cl0_gic.spi_in_" .. SI_CL0_AP_NS_WATCHDOG_WS1_SPI;
+                    ";" .. "&si_gic_multiview.spi_in_" .. SI_CL0_AP_NS_WATCHDOG_WS1_SPI;
             };
         }
     end

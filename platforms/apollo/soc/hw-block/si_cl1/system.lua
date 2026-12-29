@@ -1,6 +1,6 @@
 local SI_CL1_CPU_COUNT = 4
 local SI_CL1_GIC_REDIST_REGIONS = {1; 1; 1; 1}
-local SI_CL1_GIC_NUM_SPI = 128
+local SI_CL1_GIC_NUM_SPI = 960
 
 local SI_CL1_GICR_SIZE = 0x00020000
 local SI_CL1_GICR_STRIDE = 0x00020000
@@ -24,6 +24,7 @@ function module.create(ctx, _runtime)
         platform.si_cl1_gic = {
             moduletype = "arm_gicv3";
             has_multi_view = true;
+            gic720ae = true;
             args = {qemu_instance};
             dist_iface = {
                 address = 0x60200000;
@@ -33,6 +34,8 @@ function module.create(ctx, _runtime)
             redist_region = SI_CL1_GIC_REDIST_REGIONS;
             num_cpus = SI_CL1_CPU_COUNT;
             num_spi = SI_CL1_GIC_NUM_SPI;
+            num_espi = 1024;
+            num_eppi = 64;
         }
         for i = 0, SI_CL1_CPU_COUNT - 1 do
             platform.si_cl1_gic["redist_iface_" .. i] = {

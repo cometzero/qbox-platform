@@ -26,6 +26,9 @@ function module.create(ctx, runtime)
     local block = {}
 
     function block.define(ctx, platform)
+        -- The standalone Zephyr profile has a single, unbanked GIC.
+        local spi_input = platform.si_gic_multiview and
+            "&si_gic_multiview.spi_in_" or "&si_cl1_gic.spi_in_"
         assert(
             platform.si_cl1_hipc_mhu_pbx == nil,
             "duplicate object: platform.si_cl1_hipc_mhu_pbx")
@@ -46,7 +49,7 @@ function module.create(ctx, runtime)
                 bind = "&si_cl1_router.initiator_socket";
             };
             initiator_socket = {bind = "&si_cl1_router.target_socket"};
-            irq = {bind = "&si_cl1_gic.spi_in_" .. SI_CL1_HIPC_PBX_SPI};
+            irq = {bind = spi_input .. SI_CL1_HIPC_PBX_SPI};
             log_level = 0;
         }
 
@@ -70,7 +73,7 @@ function module.create(ctx, runtime)
                 bind = "&si_cl1_router.initiator_socket";
             };
             initiator_socket = {bind = "&si_cl1_router.target_socket"};
-            irq = {bind = "&si_cl1_gic.spi_in_" .. SI_CL1_HIPC_MBX_SPI};
+            irq = {bind = spi_input .. SI_CL1_HIPC_MBX_SPI};
             log_level = 0;
         }
 
@@ -102,7 +105,7 @@ function module.create(ctx, runtime)
                 bind = "&si_cl1_router.initiator_socket";
             };
             initiator_socket = {bind = "&si_cl1_router.target_socket"};
-            irq = {bind = "&si_cl1_gic.spi_in_" .. SI_CL1_PFDI_SPI};
+            irq = {bind = spi_input .. SI_CL1_PFDI_SPI};
             log_level = 0;
         }
 

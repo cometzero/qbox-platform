@@ -23,7 +23,7 @@ function module.create(ctx, _runtime)
                 size = SI_CL0_UART_SIZE;
                 bind = "&si_cl0_router.initiator_socket";
             };
-            irq = {bind = "&si_cl0_gic.spi_in_" .. SI_CL0_UART_SPI};
+            irq = {bind = "&si_gic_multiview.spi_in_" .. SI_CL0_UART_SPI};
         }
     end
 

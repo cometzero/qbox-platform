@@ -93,10 +93,10 @@ function module.create(ctx, _runtime)
                 priority = 0;
             };
             critical_irq = {
-                bind = "&si_cl0_gic.spi_in_" .. SI_CL0_FMU_CRITICAL_SPI;
+                bind = "&si_gic_multiview.spi_in_" .. SI_CL0_FMU_CRITICAL_SPI;
             };
             non_critical_irq = {
-                bind = "&si_cl0_gic.spi_in_" .. SI_CL0_FMU_NONCRITICAL_SPI;
+                bind = "&si_gic_multiview.spi_in_" .. SI_CL0_FMU_NONCRITICAL_SPI;
             };
             critical_ssu = {bind = "&si_cl0_ssu.critical_in"};
             non_critical_ssu = {bind = "&si_cl0_ssu.non_critical_in"};
@@ -219,7 +219,7 @@ function module.create(ctx, _runtime)
                 (cluster * SI_CL0_CLUSTER_UTILITY_STRIDE)
             local ras = {
                 moduletype = "apollo_cpu_ras";
-                cluster_irq = {bind = "&si_cl0_gic.spi_in_" ..
+                cluster_irq = {bind = "&si_gic_multiview.spi_in_" ..
                     (SI_CL0_AP_RAS_CLUSTER0_SPI + cluster * SI_CL0_AP_RAS_IRQ_STRIDE)};
                 log_level = 0;
             }
@@ -252,7 +252,7 @@ function module.create(ctx, _runtime)
             data_width_bits = 8;
             packed = true;
             dma = {bind = "&si_cl0_router.target_socket"};
-            irq = {bind = "&si_cl0_gic.spi_in_" .. SI_CL0_SMCF_SMD_SPI};
+            irq = {bind = "&si_gic_multiview.spi_in_" .. SI_CL0_SMCF_SMD_SPI};
             target_socket = {
                 address = SI_CL0_SMCF_SMD_MGI_PHYS_BASE;
                 size = SI_CL0_ATW16_SMCF_SMD_MGI_SIZE;
@@ -274,7 +274,7 @@ function module.create(ctx, _runtime)
                 packed = true;
                 source_seed = i + 2;
                 dma = {bind = "&ap_router.target_socket"};
-                irq = {bind = "&si_cl0_gic.spi_in_" .. (SI_CL0_SMCF_AP_CLUSTER0_SPI + 2 * i)};
+                irq = {bind = "&si_gic_multiview.spi_in_" .. (SI_CL0_SMCF_AP_CLUSTER0_SPI + 2 * i)};
                 target_socket = {
                     address = SI_CL0_AP_CLUSTER_MGI_PHYS_BASE +
                         (i * SI_CL0_CLUSTER_UTILITY_MGI_STRIDE);

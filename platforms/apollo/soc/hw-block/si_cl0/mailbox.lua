@@ -69,7 +69,7 @@ function module.create(ctx, _runtime)
                 bind = "&si_cl0_router.initiator_socket";
             };
             initiator_socket = {bind = "&system_router.target_socket"};
-            irq = {bind = "&si_cl0_gic.spi_in_" .. SI_CL0_AP_NS_MHU_PBX_SPI};
+            irq = {bind = "&si_gic_multiview.spi_in_" .. SI_CL0_AP_NS_MHU_PBX_SPI};
             log_level = 0;
         }
 
@@ -97,7 +97,7 @@ function module.create(ctx, _runtime)
                 bind = "&si_cl0_router.initiator_socket";
             };
             initiator_socket = {bind = "&system_router.target_socket"};
-            irq = {bind = "&si_cl0_gic.spi_in_" .. SI_CL0_AP_NS_MHU_MBX_SPI};
+            irq = {bind = "&si_gic_multiview.spi_in_" .. SI_CL0_AP_NS_MHU_MBX_SPI};
             -- Domain 0 PC-to-CL0 MHU: receiver detector events reach its sender-side FMU.
             fmu_fault_socket = {bind = "&si_cl0_pc0_cl0_mhu_fmu.error_socket"};
             log_level = 0;
@@ -125,7 +125,7 @@ function module.create(ctx, _runtime)
                 bind = "&si_cl0_router.initiator_socket";
             };
             initiator_socket = {bind = "&system_router.target_socket"};
-            irq = {bind = "&si_cl0_gic.spi_in_" .. SI_CL0_AP_SCMI_MHU_PBX_SPI};
+            irq = {bind = "&si_gic_multiview.spi_in_" .. SI_CL0_AP_SCMI_MHU_PBX_SPI};
             log_level = 0;
         }
 
@@ -151,7 +151,7 @@ function module.create(ctx, _runtime)
                 bind = "&si_cl0_router.initiator_socket";
             };
             initiator_socket = {bind = "&system_router.target_socket"};
-            irq = {bind = "&si_cl0_gic.spi_in_" .. SI_CL0_AP_SCMI_MHU_MBX_SPI};
+            irq = {bind = "&si_gic_multiview.spi_in_" .. SI_CL0_AP_SCMI_MHU_MBX_SPI};
             log_level = 0;
         }
 
@@ -177,7 +177,7 @@ function module.create(ctx, _runtime)
                 bind = "&si_cl0_router.initiator_socket";
             };
             initiator_socket = {bind = "&system_router.target_socket"};
-            irq = {bind = "&si_cl0_gic.spi_in_" .. SI_CL0_AP_PFDI_MHU_PBX_SPI};
+            irq = {bind = "&si_gic_multiview.spi_in_" .. SI_CL0_AP_PFDI_MHU_PBX_SPI};
             log_level = 0;
         }
 
@@ -203,7 +203,7 @@ function module.create(ctx, _runtime)
                 bind = "&si_cl0_router.initiator_socket";
             };
             initiator_socket = {bind = "&system_router.target_socket"};
-            irq = {bind = "&si_cl0_gic.spi_in_" .. SI_CL0_AP_PFDI_MHU_MBX_SPI};
+            irq = {bind = "&si_gic_multiview.spi_in_" .. SI_CL0_AP_PFDI_MHU_MBX_SPI};
             log_level = 0;
         }
 
@@ -254,7 +254,7 @@ function module.create(ctx, _runtime)
                 bind = "&si_cl0_router.initiator_socket";
             };
             initiator_socket = {bind = "&si_cl0_router.target_socket"};
-            irq = {bind = "&si_cl0_gic.spi_in_" .. SI_CL0_RSE_MHU_SPI};
+            irq = {bind = "&si_gic_multiview.spi_in_" .. SI_CL0_RSE_MHU_SPI};
             log_level = 0;
         }
 
@@ -315,7 +315,7 @@ function module.create(ctx, _runtime)
                 bind = "&si_cl0_router.initiator_socket";
             };
             initiator_socket = {bind = "&si_cl0_router.target_socket"};
-            irq = {bind = "&si_cl0_gic.spi_in_" .. SI_CL0_CL1_MHU_SPI};
+            irq = {bind = "&si_gic_multiview.spi_in_" .. SI_CL0_CL1_MHU_SPI};
             log_level = 0;
         }
     end

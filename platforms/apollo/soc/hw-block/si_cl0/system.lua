@@ -63,6 +63,7 @@ function module.create(ctx, runtime)
             moduletype = "arm_gicv3";
             args = {qemu_instance};
             has_multi_view = true;
+            gic720ae = true;
             dist_iface = {
                 address = SI_GIC_BACKEND_DIST_BASE;
                 size = 0x200000;
@@ -75,7 +76,9 @@ function module.create(ctx, runtime)
             };
             redist_region = {1};
             num_cpus = 1;
-            num_spi = 384;
+            num_spi = SI_GIC_SPI_COUNT;
+            num_espi = 1024;
+            num_eppi = 64;
         }
         assert(
             platform.si_cl0_gic == nil,
@@ -128,7 +131,7 @@ function module.create(ctx, runtime)
             moduletype = "host_gtimer";
             args = {"&platform.css_system_counter"};
             counter_base = true;
-            irq = {bind = "&si_cl0_gic.spi_in_" .. SI_CL0_SYSTEM_TIMER_SPI};
+            irq = {bind = "&si_gic_multiview.spi_in_" .. SI_CL0_SYSTEM_TIMER_SPI};
             target_socket = {
                 address = SI_CL0_TIMER_CNT_BASE;
                 size = SI_CL0_TIMER_CNT_SIZE;
@@ -156,7 +159,7 @@ function module.create(ctx, runtime)
                 bind = "&si_cl0_router.initiator_socket";
                 priority = 0;
             };
-            ws0 = {bind = "&si_cl0_gic.spi_in_" .. SI_CL0_WATCHDOG_WS0_SPI};
+            ws0 = {bind = "&si_gic_multiview.spi_in_" .. SI_CL0_WATCHDOG_WS0_SPI};
             ws1 = {bind = "&host_reset_ctrl.si_watchdog_reset"};
             log_level = 0;
         }
@@ -224,6 +227,7 @@ function module.create(ctx, runtime)
             view1_redist_first = SI_GIC_VIEW1_REDIST_FIRST;
             view2_redist_first = SI_GIC_VIEW2_REDIST_FIRST;
             spi_count = SI_GIC_SPI_COUNT;
+            espi_count = 1024;
             view0_dist = {
                 address = SI_CL0_GICD_VIEW0_BASE;
                 size = 0x40000;

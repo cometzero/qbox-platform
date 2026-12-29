@@ -34,7 +34,7 @@ function module.create(ctx, _runtime)
                 address = 0x2A820000; size = 0x10000;
                 bind = "&si_cl0_router.initiator_socket";
             };
-            irq = {bind = "&si_cl0_gic.spi_in_" .. SI_CL0_VMCU_UART_SPI};
+            irq = {bind = "&si_gic_multiview.spi_in_" .. SI_CL0_VMCU_UART_SPI};
             backend_socket = {bind = uart_backend};
         }
         platform.si_cl0_vmcu_spi = {
@@ -42,7 +42,7 @@ function module.create(ctx, _runtime)
             connected = ctx.options.vmcu_spi_endpoint ~= nil;
             target_socket = {address = 0x2A840000; size = 0x10000;
                 bind = "&si_cl0_router.initiator_socket"};
-            irq = {bind = "&si_cl0_gic.spi_in_11"}; -- QVP INTID 43
+            irq = {bind = "&si_gic_multiview.spi_in_11"}; -- QVP INTID 43
         }
         if ctx.options.vmcu_spi_endpoint then
             platform.vmcu_spi_socket = socket(ctx.options.vmcu_spi_endpoint)
@@ -62,7 +62,7 @@ function module.create(ctx, _runtime)
             init_inputs = 0x0C; pullups = 0x0C; pulldowns = 0x33;
             mem = {address = 0x2A830000; size = 0x10000;
                    bind = "&si_cl0_router.initiator_socket"};
-            irq = {bind = "&si_cl0_gic.spi_in_" .. SI_CL0_VMCU_GPIO_SPI};
+            irq = {bind = "&si_gic_multiview.spi_in_" .. SI_CL0_VMCU_GPIO_SPI};
         }
         platform.si_cl0_vmcu_gpio_cold_reset = {
             moduletype = "qemu_device_cold_reset";

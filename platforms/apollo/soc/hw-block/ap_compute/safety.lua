@@ -15,10 +15,10 @@ local safety = {}
 function safety.define(ctx, platform)
     local options = ctx.options
     if options.enable_ap_cpus then
-        -- GICT reports directly to SI CL0. FMU faults use System FMU bank 1.
+        -- GICT reports through the SI distributor. FMU faults use System FMU bank 1.
         local gic = platform.ap_gic_multiview
-        gic.ras_fault = {bind = "&si_cl0_gic.spi_in_" .. AP_GIC_FAULT_SPI}
-        gic.ras_error = {bind = "&si_cl0_gic.spi_in_" .. AP_GIC_ERROR_SPI}
+        gic.ras_fault = {bind = "&si_gic_multiview.spi_in_" .. AP_GIC_FAULT_SPI}
+        gic.ras_error = {bind = "&si_gic_multiview.spi_in_" .. AP_GIC_ERROR_SPI}
         gic.fmu_error_socket = {bind = "&ap_gic_fmu.error_socket"}
         assert(platform.ap_gic_fmu == nil, "duplicate Apollo object")
         platform.ap_gic_fmu = {

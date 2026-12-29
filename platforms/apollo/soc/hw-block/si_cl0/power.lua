@@ -161,7 +161,7 @@ function module.create(ctx, _runtime)
                 num_active_inputs = SI_CL0_AP_CORE_PER_CLUSTER_COUNT;
                 trace = host_ppu_trace;
                 trace_limit = host_ppu_trace_limit;
-                irq = {bind = "&si_cl0_gic.spi_in_" .. (SI_CL0_AP_CLUSTER0_PPU_SPI + SI_CL0_AP_PPU_IRQ_STRIDE * cluster)};
+                irq = {bind = "&si_gic_multiview.spi_in_" .. (SI_CL0_AP_CLUSTER0_PPU_SPI + SI_CL0_AP_PPU_IRQ_STRIDE * cluster)};
                 target_socket = {
                     address = cluster_base + SI_CL0_AP_CLUSTER_PPU_OFFSET;
                     size = SI_CL_PPU_SIZE;
@@ -215,7 +215,7 @@ function module.create(ctx, _runtime)
                     trace_off_lock = cpu_active and ctx.options.ap_ppu_trace_off_lock or false;
                     trace_limit = host_ppu_trace_limit;
                     enable_powerdown = cpu_active;
-                    irq = {bind = "&si_cl0_gic.spi_in_" .. (SI_CL0_AP_CORE0_PPU_SPI + SI_CL0_AP_PPU_IRQ_STRIDE * cluster + core)};
+                    irq = {bind = "&si_gic_multiview.spi_in_" .. (SI_CL0_AP_CORE0_PPU_SPI + SI_CL0_AP_PPU_IRQ_STRIDE * cluster + core)};
                     devactive_out = {bind = "&si_cl0_ap_cluster" .. cluster ..
                         "_ppu.active_in_" .. core};
                     powerdown = cpu_active and {
