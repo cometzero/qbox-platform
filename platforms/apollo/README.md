@@ -36,7 +36,11 @@ address until the platform supports selecting RVBAR from the active image.
 ## Zena CSS v2.3 Cfg2 guest device tree
 
 Linux and TF-A HW_CONFIG use the same four-core `apollo-qvp.dtb`.
-The SMMU event interrupt uses SPI 68 (INTID 100,
+Cfg2 CMU1 (SCMI) and CMU2 (HIPC) expose a 64 KiB SSC/RSC block before
+each PBX/MBX on both sides. The AP uses `0x40030000/0x40060000` and
+`0x400c0000/0x400f0000` respectively, matching FVP. The ATU windows and
+SPI pairs 112/113 and 120/121 are unchanged. QVP retains its 1000 ms
+SCMI timeout. The SMMU event interrupt uses SPI 68 (INTID 100,
 rising edge), matching Cfg2 FVP. PMCG uses SPI 64. The second DRAM bank
 starts at `0x880000000` and spans 22 GiB. The default Linux command line
 limits total memory to 4064 MiB.
@@ -1125,7 +1129,12 @@ configuration and explicitly enable it. The active QVP SCP assigns AP SPIs
 AP power reset preserves this SCP-owned view map; full system reset clears it.
 The Linux direct-boot payload configures View1 without SCP, after elaboration.
 
-All 15 live MHU pairs configure 64 32-bit fast channels in groups of 32.
+The four Cfg2 CMU1/2 pairs use 32 doorbells, one polled 32-bit fast channel
+and a four-byte FIFO. The PBX and MBX report FEAT_SPT0 0x1111 and 0x101
+respectively, as observed on Cfg2 11.32.5. The FIFO models single-word
+payloads, peek/pop, read acknowledge and combined interrupts. The Linux-only
+SI substitute handles doorbells and RPMsg only. Other MHU pairs retain the
+QVP geometry of 64 fast channels in groups of 32.
 The reusable component also supports 64-bit payloads and split 32-bit access.
 Fast channels keep the latest payload, set group pending state, and clear
 that pending state on an MBX payload read. Group masks and combined IRQ
@@ -1133,11 +1142,9 @@ enable apply independently of doorbells. Pair reset prevents delivery into
 an endpoint held in reset and does not replay discarded writes.
 This channel geometry is a QVP configuration, not a silicon synthesis claim.
 
-The four AP/SI0 non-secure MHU endpoints enable optional local RAS records.
-Doorbell/fast-channel ERRINS produces CE/UC records without corrupting the
-payload; error summaries, CE counts, overflow and W1C are modeled. Local
-RAS IRQ outputs are not wired in Apollo and are tested through polling.
-Software ERRINS does not fabricate a separate FMU protection event.
+The Cfg2 non-secure links have no local RAS records or fast-channel
+group interrupts. The separate MHU FMUs remain connected. SCP checks
+MBX_FCH_CFG0.FCGI_SPT before programming group interrupt registers.
 
 `zena_device_fmu` distinguishes the twelve-record GIC and six-record MHU
 profiles. It models protection enable/criticality, software injection,
@@ -1150,15 +1157,10 @@ relatches a cleared parent while a child remains asserted. Reset clears
 leaves before the parent. The container supports the optional multi-target
 binding used by this route.
 
-The active SCP MHU3 driver services the reserved AP/SI0 fast channel 32.
-`test mhu_fce` performs one transfer followed by three repeated transfers,
-replying with each payload's complement from its real ISR callback. It also
-checks masked channel 31 and drains unregistered channel 33. Handler entries,
-callbacks and accepted payloads are counted separately, with bounded timeout
-and cleanup. AP software masks the FCE response IRQ and polls the MBX;
-the Linux mailbox driver retains its doorbell interface. Hardware FCE is
-independent of SCMI Performance Fast Channels.
-AP software accesses PBX `0x40020000` and MBX `0x40050000`; firmware-configured
+The Cfg2 SCP uses doorbells for the CMU1 mailbox and shared-memory polling
+for SCMI Performance Fast Channels. The former channel-32 IRQ echo diagnostic
+is absent from the Cfg2 firmware.
+AP software accesses PBX `0x40030000` and MBX `0x40060000`; firmware-configured
 ATU regions translate these to the system addresses used by the Lua endpoints.
 
 The provider CTest suite includes `apollo-gic-ae-containment`, using a real

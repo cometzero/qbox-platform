@@ -25,7 +25,6 @@ local AP_SI_PFDI_MHU_PBX_SPI = 118
 local AP_SI_PFDI_MHU_MBX_SPI = 119
 local AP_SI_CL1_MHU_PBX_SPI = 120
 local AP_SI_CL1_MHU_MBX_SPI = 121
-local AP_SI_CL1_MHU_CHANNEL_COUNT = 32
 local SYSTEM_POWER_RESET_DELAY_NS = 1
 local SYSTEM_POWER_RESET_PULSE_WIDTH_NS = 1
 -- AP IRQ constants are zero-based GIC SPI socket indices.
@@ -37,10 +36,11 @@ function ap_si_mailbox.define(ctx, platform)
     assert(platform.host_ap_si_ns_scmi_mhu_pbx == nil, "duplicate Apollo object: host_ap_si_ns_scmi_mhu_pbx")
     platform.host_ap_si_ns_scmi_mhu_pbx = options.enable_ap_cpus and {
         moduletype = "mhu320ae";
-        fast_channel_count = 64;
-        fast_channels_per_group = 32;
-        fast_channel_word_bits = 32;
-        ras_enable = true;
+        cfg2_ns = true;
+        channel_count = 32;
+        fast_channel_count = 1;
+        fast_channels_per_group = 1;
+        ras_enable = false;
         frame = "pbx";
         pair = "ap_to_si_cl0_ns";
         protocol = "doorbell-bridge";
@@ -62,10 +62,11 @@ function ap_si_mailbox.define(ctx, platform)
     assert(platform.host_ap_si_ns_scmi_mhu_mbx == nil, "duplicate Apollo object: host_ap_si_ns_scmi_mhu_mbx")
     platform.host_ap_si_ns_scmi_mhu_mbx = options.enable_ap_cpus and {
         moduletype = "mhu320ae";
-        fast_channel_count = 64;
-        fast_channels_per_group = 32;
-        fast_channel_word_bits = 32;
-        ras_enable = true;
+        cfg2_ns = true;
+        channel_count = 32;
+        fast_channel_count = 1;
+        fast_channels_per_group = 1;
+        ras_enable = false;
         frame = "mbx";
         pair = "si_cl0_to_ap_ns";
         protocol = "doorbell-bridge";
@@ -145,13 +146,13 @@ function ap_si_mailbox.define(ctx, platform)
     assert(platform.host_ap_si_cl1_mhu_pbx == nil, "duplicate Apollo object: host_ap_si_cl1_mhu_pbx")
     platform.host_ap_si_cl1_mhu_pbx = options.enable_ap_cpus and {
         moduletype = "mhu320ae";
-        fast_channel_count = 64;
-        fast_channels_per_group = 32;
-        fast_channel_word_bits = 32;
+        cfg2_ns = true;
+        channel_count = 32;
+        fast_channel_count = 1;
+        fast_channels_per_group = 1;
         frame = "pbx";
         pair = "apollo_ap_to_si_cl1";
         protocol = "doorbell-bridge";
-        channel_count = AP_SI_CL1_MHU_CHANNEL_COUNT;
         trace = options.mhu_trace;
         trace_limit = options.mhu_trace_limit;
         target_socket = {
@@ -167,13 +168,13 @@ function ap_si_mailbox.define(ctx, platform)
     assert(platform.host_ap_si_cl1_mhu_mbx == nil, "duplicate Apollo object: host_ap_si_cl1_mhu_mbx")
     platform.host_ap_si_cl1_mhu_mbx = options.enable_ap_cpus and {
         moduletype = "mhu320ae";
-        fast_channel_count = 64;
-        fast_channels_per_group = 32;
-        fast_channel_word_bits = 32;
+        cfg2_ns = true;
+        channel_count = 32;
+        fast_channel_count = 1;
+        fast_channels_per_group = 1;
         frame = "mbx";
         pair = "apollo_si_cl1_to_ap";
         protocol = "doorbell-bridge";
-        channel_count = AP_SI_CL1_MHU_CHANNEL_COUNT;
         trace = options.mhu_trace;
         trace_limit = options.mhu_trace_limit;
         target_socket = {

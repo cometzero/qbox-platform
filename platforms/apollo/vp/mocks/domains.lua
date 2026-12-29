@@ -23,6 +23,10 @@ function domains.define(ctx, platform)
     }) do
         platform[spec.name] = {
             moduletype = "mhu320ae";
+            cfg2_ns = true;
+            channel_count = 32;
+            fast_channel_count = 1;
+            fast_channels_per_group = 1;
             frame = spec.frame;
             pair = "linux_scmi_stub";
             protocol = "scmi";
@@ -50,7 +54,8 @@ function domains.define(ctx, platform)
     platform.linux_si_stub = {
         moduletype = "apollo_si_stub";
         target_socket = {
-            address = 0x400b0000; size = 0x60000;
+            -- Data frames only. Stop before the PFDI aperture at 0x40110000.
+            address = 0x400c0000; size = 0x50000;
             bind = "&ap_router.initiator_socket";
         };
         initiator_socket = {bind = "&ap_router.target_socket"};

@@ -50,10 +50,11 @@ function module.create(ctx, _runtime)
             "duplicate object: platform.si_cl0_ap_ns_mhu_pbx")
         platform.si_cl0_ap_ns_mhu_pbx = {
             moduletype = "mhu320ae";
-            fast_channel_count = 64;
-            fast_channels_per_group = 32;
-            fast_channel_word_bits = 32;
-            ras_enable = true;
+            cfg2_ns = true;
+            channel_count = 32;
+            fast_channel_count = 1;
+            fast_channels_per_group = 1;
+            ras_enable = false;
             frame = "pbx";
             pair = "si_cl0_to_ap_ns";
             protocol = "doorbell-bridge";
@@ -77,10 +78,11 @@ function module.create(ctx, _runtime)
             "duplicate object: platform.si_cl0_ap_ns_mhu_mbx")
         platform.si_cl0_ap_ns_mhu_mbx = {
             moduletype = "mhu320ae";
-            fast_channel_count = 64;
-            fast_channels_per_group = 32;
-            fast_channel_word_bits = 32;
-            ras_enable = true;
+            cfg2_ns = true;
+            channel_count = 32;
+            fast_channel_count = 1;
+            fast_channels_per_group = 1;
+            ras_enable = false;
             frame = "mbx";
             pair = "ap_to_si_cl0_ns";
             protocol = "doorbell-bridge";

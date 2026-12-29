@@ -31,13 +31,13 @@ function module.create(ctx, runtime)
             "duplicate object: platform.si_cl1_hipc_mhu_pbx")
         platform.si_cl1_hipc_mhu_pbx = {
             moduletype = "mhu320ae";
-            fast_channel_count = 64;
-            fast_channels_per_group = 32;
-            fast_channel_word_bits = 32;
+            cfg2_ns = true;
+            channel_count = 32;
+            fast_channel_count = 1;
+            fast_channels_per_group = 1;
             frame = "pbx";
             pair = "apollo_si_cl1_to_ap";
             protocol = "doorbell-bridge";
-            channel_count = SI_CL1_MHU_CHANNELS;
             trace = mhu_trace;
             trace_limit = mhu_trace_limit;
             target_socket = {
@@ -55,13 +55,13 @@ function module.create(ctx, runtime)
             "duplicate object: platform.si_cl1_hipc_mhu_mbx")
         platform.si_cl1_hipc_mhu_mbx = {
             moduletype = "mhu320ae";
-            fast_channel_count = 64;
-            fast_channels_per_group = 32;
-            fast_channel_word_bits = 32;
+            cfg2_ns = true;
+            channel_count = 32;
+            fast_channel_count = 1;
+            fast_channels_per_group = 1;
             frame = "mbx";
             pair = "apollo_ap_to_si_cl1";
             protocol = "doorbell-bridge";
-            channel_count = SI_CL1_MHU_CHANNELS;
             trace = mhu_trace;
             trace_limit = mhu_trace_limit;
             target_socket = {
