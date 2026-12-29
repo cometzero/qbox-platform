@@ -40,6 +40,12 @@ return function(options, apollo_dir)
                 options.ap_virtio.extra_disk_images[1];
             };
         }
+        -- Never attach the writable UFS WIC or capsule to a second device.
+        local dir = assert(os.getenv("QBOX_APOLLO_VIRTIO_DIR"))
+        options.ap_virtio.disk_image = dir.."/virtio-blk0.raw"
+        for i = 1, 3 do
+            options.ap_virtio.extra_disk_images[i] = dir.."/virtio-blk"..i..".raw"
+        end
     end
     options.host_si_cl0_sram_map_file = options.getenv_or(
         "QBOX_RDASPEN_HOST_SI_CL0_SRAM_MAP_FILE",

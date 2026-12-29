@@ -15,6 +15,8 @@ local ROS_VIRTIO_BLOCK_INTIDS = {289; 290; 291; 292}
 local ROS_VIRTIO_NET_BASE = 0x30060000
 local ROS_VIRTIO_NET_SPI = 261
 local ROS_VIRTIO_NET_INTID = 293
+local ROS_UFS_BASE = 0x30070000
+local ROS_UFS_SPI = 262
 local ROS_VIRTIO_RNG_BASE = 0x30080000
 local ROS_VIRTIO_RNG_SPI = 263
 local ROS_VIRTIO_RNG_INTID = 295
@@ -28,16 +30,15 @@ function virtio.define(ctx, platform, hw)
     end
 
     if options.enable_ap_cpus and options.ufs then
-        -- The UFS controller replaces all four block transports on QVP.
         platform.ap_ufs = {
             moduletype = "ufs";
             args = {"&platform.ap_qemu_inst"};
             mem = {
-                address = ROS_VIRTIO_BLOCK_BASES[1];
+                address = ROS_UFS_BASE;
                 size = ROS_MMIO_SIZE;
                 bind = "&host_router.initiator_socket";
             };
-            irq_out = {bind = "&ap_gic.spi_in_" .. ROS_VIRTIO_BLOCK_SPIS[1]};
+            irq_out = {bind = "&ap_gic.spi_in_" .. ROS_UFS_SPI};
             serial = "ApolloUFS";
             boot_lun = options.ufs.boot_lun;
             rpmb = drive(options.ufs.rpmb);
@@ -51,7 +52,8 @@ function virtio.define(ctx, platform, hw)
                 blkdev_str = drive(options.ufs.images[lun]);
             }
         end
-    elseif options.enable_ap_cpus then
+    end
+    if options.enable_ap_cpus then
         for i = 0, ROS_BLOCK_DEVICE_COUNT - 1 do
             local image = i == 0 and options.ap_virtio.disk_image or options.ap_virtio.extra_disk_images[i]
             assert(platform["ap_virtioblk_" .. i] == nil, "duplicate Apollo object")
@@ -124,6 +126,9 @@ virtio.map = {
     ROS_VIRTIO_NET_BASE = ROS_VIRTIO_NET_BASE;
     ROS_VIRTIO_NET_SPI = ROS_VIRTIO_NET_SPI;
     ROS_VIRTIO_NET_INTID = ROS_VIRTIO_NET_INTID;
+    ROS_UFS_BASE = ROS_UFS_BASE;
+    ROS_UFS_SPI = ROS_UFS_SPI;
+    ROS_UFS_INTID = ROS_UFS_SPI + 32;
     ROS_VIRTIO_RNG_BASE = ROS_VIRTIO_RNG_BASE;
     ROS_VIRTIO_RNG_SPI = ROS_VIRTIO_RNG_SPI;
     ROS_VIRTIO_RNG_INTID = ROS_VIRTIO_RNG_INTID;
