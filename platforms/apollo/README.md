@@ -35,15 +35,18 @@ address until the platform supports selecting RVBAR from the active image.
 
 ## Zena CSS v2.3 Cfg2 guest device tree
 
-The four-core baremetal QVP images use `apollo-qvp.dtb`
-for Linux and TF-A HW_CONFIG. They inherit the FVP
-device set with QBox mailbox addresses, SMMU SPI 65 and a 1000 ms SCMI timeout.
-The second DRAM bank starts at `0x880000000` and spans 22 GiB. The default
-Linux command line limits total memory to 4064 MiB.
+Linux and TF-A HW_CONFIG use the same four-core `apollo-qvp.dtb`.
+The SMMU event interrupt uses SPI 68 (INTID 100,
+rising edge), matching Cfg2 FVP. PMCG uses SPI 64. The second DRAM bank
+starts at `0x880000000` and spans 22 GiB. The default Linux command line
+limits total memory to 4064 MiB.
 
-The Saturn-V Lua entry still instantiates board peripherals. Linux tests
-requiring the extra GPIO, PCIe, I2C, SPI, audio, DMA or UART nodes need
-a custom device tree. MPAM remains outside the PMU implementation.
+The QVP board DTS enables the GPEX host at `0x43b50000`. All 16-bit PCI
+Requester IDs map directly to SMMU StreamIDs and ITS DeviceIDs. The
+loopback EPC and NVMe use the
+default DTB with their respective launch options. GPIO, I2C, SPI, audio,
+DMA controller and extra UART tests still require a custom device tree.
+MPAM remains outside the PMU implementation.
 
 ## Cfg2 performance monitoring
 
