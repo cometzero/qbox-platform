@@ -40,6 +40,15 @@ return function(options, apollo_dir)
                 options.ap_virtio.extra_disk_images[1];
             };
         }
+        local factory = os.getenv("QBOX_APOLLO_UFS_FACTORY")
+        if factory and factory ~= "" then
+            assert(factory:sub(1, 1) == "/", "UFS factory directory must be absolute")
+            options.ufs.config = factory.."/config.raw"
+            options.ufs.boot_lun = 0
+            for lun = 0, 3 do
+                options.ufs.images[lun] = factory.."/lu"..lun..".raw"
+            end
+        end
         -- Never attach the writable UFS WIC or capsule to a second device.
         local dir = assert(os.getenv("QBOX_APOLLO_VIRTIO_DIR"))
         options.ap_virtio.disk_image = dir.."/virtio-blk0.raw"

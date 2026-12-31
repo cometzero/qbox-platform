@@ -42,13 +42,14 @@ function virtio.define(ctx, platform, hw)
             serial = "ApolloUFS";
             boot_lun = options.ufs.boot_lun;
             rpmb = drive(options.ufs.rpmb);
+            lu_config = options.ufs.config and drive(options.ufs.config) or nil;
         }
         for lun = 0, 3 do
             platform["ap_ufs_lu_" .. lun] = {
                 moduletype = "ufs_lu";
                 args = {"&platform.ap_qemu_inst", "&platform.ap_ufs"};
                 lun = lun;
-                boot_id = (lun == 1 or lun == 2) and lun or 0;
+                boot_id = not options.ufs.config and (lun == 1 or lun == 2) and lun or 0;
                 blkdev_str = drive(options.ufs.images[lun]);
             }
         end

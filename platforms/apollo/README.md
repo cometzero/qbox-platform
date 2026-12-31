@@ -1488,6 +1488,15 @@ then starts the EFI boot manager on LU0. LU3 contains the update capsules.
 The Linux-only profile uses the same storage and bypasses the firmware
 selection stage.
 
+For factory testing, `QBOX_APOLLO_UFS_FACTORY` selects an absolute private
+directory with a 512-byte `config.raw` and AU-aligned `lu0.raw` through
+`lu3.raw`. With zeroed metadata, regular LUs stay offline until the guest
+writes the Configuration Descriptor. The requested sizes must match the
+four prepared slots. Boot IDs and the active selection persist in the
+metadata. Keep the directory private and stop QBox before copying images.
+The workspace's `scripts/test/ufs_factory.py` creates disposable media
+and tests the handoff across separate full-system boots.
+
 RPMB region 0 is accessible through W-LUN `0xc4`. Use a dedicated,
 writable backing file per instance. Keep its contents private, as they
 include the test key and counter. The model implements authenticated
